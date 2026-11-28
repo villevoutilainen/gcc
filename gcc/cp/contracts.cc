@@ -33256,6 +33256,8 @@ contract_control_constant_init (tree ctrl)
   return init;
 }
 
+static tree contract_control_plain_call (tree, tree, tsubst_flags_t);
+
 /* -fcontract-symbolic-runtime-checks (Mechanism B): build a self-
    contained BIND_EXPR dispatching CONTRACT's own control object CTRL/OP
    with THUNK_FN/ARGS_PTR -- mirrors build_contract_control_constexpr_
@@ -33339,19 +33341,11 @@ oa_build_symbolic_scalar_check_bind (tree contract, tree ctrl, tree op,
   DECL_INITIAL (ctrl_var) = ctrl_init;
   layout_decl (ctrl_var, 0);
 
-  tree this_arg = build_fold_addr_expr (ctrl_var);
-  tree this_type = TREE_TYPE (DECL_ARGUMENTS (op));
-  this_arg = fold_convert (this_type, this_arg);
-
-  tree fn_addr = build_addr_func (op, tf_warning_or_error);
-  tree fntype = TREE_TYPE (TREE_TYPE (fn_addr));
-  tree result_type = TREE_TYPE (fntype);
-
-  tree ctx_arg = fold_convert (t_ctx, build_fold_addr_expr (ctx_var));
-
-  tree args[2] = { this_arg, ctx_arg };
   mark_used (op);
-  tree call = build_call_array_loc (loc, result_type, fn_addr, 2, args);
+  tree call = contract_control_plain_call (ctrl_var, ctx_var,
+					   tf_warning_or_error);
+  if (call == error_mark_node)
+    return error_mark_node;
 
   DECL_CHAIN (ctrl_var) = ctx_var;
   DECL_CHAIN (ctx_var) = NULL_TREE;
@@ -46177,6 +46171,41 @@ contract_operand_probe (tree operand, tree postcond_id)
    its usual errors); NULL_TREE otherwise, for the plain call with the
    context.  In CURRENT_FUNCTION_DECL, where the check is.  */
 
+/* A const lvalue of VAR, a copy of the control object an assertion names:
+   that object is constexpr, so const, and its operator() is called on it
+   as on any const object.  */
+
+static tree
+contract_control_const_ref (tree var)
+{
+  tree ptr = build_pointer_type (cp_build_qualified_type (TREE_TYPE (var),
+							  TYPE_QUAL_CONST));
+  return build_simple_mem_ref (fold_convert (ptr, build_fold_addr_expr (var)));
+}
+
+/* The call of the control object CTRL_VAR's operator() with the context
+   CTX_VAR alone, formed by overload resolution as for any call: a static
+   operator() gets no object argument, and a non-const one isn't viable on
+   the const object.  error_mark_node (diagnosed per COMPLAIN) if the call
+   isn't well-formed.  */
+
+static tree
+contract_control_plain_call (tree ctrl_var, tree ctx_var,
+			     tsubst_flags_t complain)
+{
+  tree fns = lookup_member (TREE_TYPE (ctrl_var), call_op_identifier,
+			    /*protect=*/1, /*want_type=*/false, tf_none);
+  if (!fns || fns == error_mark_node || !BASELINK_P (fns))
+    return error_mark_node;
+  releasing_vec args;
+  vec_safe_push (args, ctx_var);
+  auto ovr = make_temp_override
+    (suppress_conveyor_restrictions_for_control_call_p, true);
+  return build_new_method_call (contract_control_const_ref (ctrl_var), fns,
+				&args, NULL_TREE, LOOKUP_NORMAL, NULL,
+				complain);
+}
+
 /* The operator() overloads of CTRL_TYPE, if a call of CTRL_OBJ (an
    object of CTRL_TYPE) with CTX (an assertion_context) and the operands
    of CONTRACT's condition finds a viable candidate; NULL_TREE otherwise,
@@ -46204,8 +46233,9 @@ contract_control_operand_overloads (tree contract, tree ctrl_type,
 	return NULL_TREE;
       vec_safe_push (probe, e);
     }
-  if (build_new_method_call (ctrl_obj, fns, &probe, NULL_TREE, LOOKUP_NORMAL,
-			     NULL, tf_any_viable) != void_node)
+  if (build_new_method_call (contract_control_const_ref (ctrl_obj), fns,
+			     &probe, NULL_TREE, LOOKUP_NORMAL, NULL,
+			     tf_any_viable) != void_node)
     return NULL_TREE;
   return fns;
 }
@@ -46232,7 +46262,8 @@ contract_control_operand_call (tree contract, tree ctrl_type, tree ctrl_var,
     }
   auto ovr = make_temp_override
     (suppress_conveyor_restrictions_for_control_call_p, true);
-  return build_new_method_call (ctrl_var, fns, &cargs, NULL_TREE,
+  return build_new_method_call (contract_control_const_ref (ctrl_var), fns,
+				&cargs, NULL_TREE,
 				LOOKUP_NORMAL, NULL, complain);
 }
 
@@ -46499,18 +46530,6 @@ build_contract_control_call (tree contract, tree ctrl, tree op, tree cc_bind,
   BIND_EXPR_VARS (cc_bind) = ctrl_var;
   add_decl_expr (ctrl_var);
 
-  tree this_arg = build_fold_addr_expr (ctrl_var);
-  tree this_type = TREE_TYPE (DECL_ARGUMENTS (op));
-  this_arg = fold_convert (this_type, this_arg);
-
-  tree fn_addr = build_addr_func (op, tf_warning_or_error);
-  tree fntype = TREE_TYPE (TREE_TYPE (fn_addr));
-  tree result_type = TREE_TYPE (fntype);
-  if (SCALAR_TYPE_P (result_type) || VOID_TYPE_P (result_type))
-    result_type = cv_unqualified (result_type);
-
-  tree ctx_arg = fold_convert (t_ctx, build_fold_addr_expr (ctx_var));
-
   /* The operands of the condition, after the context, if overload
      resolution for that call finds any viable candidate, through a
      generated helper (build_contract_dispatch_function); otherwise
@@ -46533,9 +46552,10 @@ build_contract_control_call (tree contract, tree ctrl, tree op, tree cc_bind,
 				     2, dargs);
       }
 
-  tree args[2] = { this_arg, ctx_arg };
+  /* Otherwise OP (ctx): formed as any call is, on the const object.  */
   mark_used (op);
-  return build_call_array_loc (loc, result_type, fn_addr, 2, args);
+  return contract_control_plain_call (ctrl_var, ctx_var,
+				      tf_warning_or_error);
 }
 
 /* Build a genuine `std::source_location' value (of type SRC_LOC_TYPE, the
@@ -46839,17 +46859,6 @@ build_contract_control_constexpr_check (tree contract, tree fndecl,
   DECL_INITIAL (ctrl_var) = ctrl_init;
   layout_decl (ctrl_var, 0);
 
-  tree this_arg = build_fold_addr_expr (ctrl_var);
-  tree this_type = TREE_TYPE (DECL_ARGUMENTS (op));
-  this_arg = fold_convert (this_type, this_arg);
-
-  tree fn_addr = build_addr_func (op, tf_warning_or_error);
-  tree fntype = TREE_TYPE (TREE_TYPE (fn_addr));
-  tree result_type = TREE_TYPE (fntype);
-
-  tree ctx_arg = fold_convert (t_ctx, build_fold_addr_expr (ctx_var));
-
-  tree args[2] = { this_arg, ctx_arg };
   mark_used (op);
   tree call;
   /* The condition's operands too, as in build_contract_control_call.  */
@@ -46860,7 +46869,13 @@ build_contract_control_constexpr_check (tree contract, tree fndecl,
 					  quiet ? tf_none : tf_warning_or_error);
   }
   if (!call)
-    call = build_call_array_loc (loc, result_type, fn_addr, 2, args);
+    {
+      temp_override<tree> cfd (current_function_decl, fndecl);
+      call = contract_control_plain_call (ctrl_var, ctx_var,
+					  quiet ? tf_none : tf_warning_or_error);
+    }
+  if (call == error_mark_node)
+    return error_mark_node;
 
   /* Package CTRL_VAR/CTX_VAR's declarations and the call into a small,
      self-contained BIND_EXPR: the constexpr evaluator already knows how to
