@@ -10184,8 +10184,8 @@ contract_configure_caller_control (tree contract, tree wrapdecl)
     {
       error_at (EXPR_LOCATION (contract), "the control object a contract "
 		"configuration chooses for a caller-side check of this "
-		"assertion must constify its condition as the declaration's "
-		"does");
+		"assertion must constify its condition as the control object of "
+		"the declaration does");
       return;
     }
   CONTRACT_CONTROL_OBJECT (contract) = configured;
@@ -48055,8 +48055,11 @@ contract_variant_mangle_at_eof ()
 #endif
   auto renamed = [&] (tree id, const char *hex)
     {
-      return get_identifier (ACONCAT ((IDENTIFIER_POINTER (id), prefix, hex,
-				       NULL)));
+      /* Not ACONCAT inside get_identifier: that macro uses its argument
+	 twice.  */
+      const char *name = ACONCAT ((IDENTIFIER_POINTER (id), prefix, hex,
+				   NULL));
+      return get_identifier (name);
     };
 
   /* An explicit instantiation definition keeps its plain symbol too, as an

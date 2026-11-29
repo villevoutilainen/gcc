@@ -20,6 +20,6 @@ struct constifying
 };
 inline constexpr constifying constifying_v {};
 
-int f (int x) pre (x > 0); // { dg-error "must constify its condition as the declaration's does" }
+int f (int x) pre (x > 0); // { dg-error "must constify its condition as the control object of the declaration does" }
 
 int g () { return f (1); }
