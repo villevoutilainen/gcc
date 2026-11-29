@@ -12027,8 +12027,11 @@ resolve_inherited_contract (tree contract, tree using_fndecl,
   }
   /* The postcondition result placeholder, already built (and, for a
      copy made for a wrapper or outlined PRE_FN/POST_FN, already remapped
-     onto that copy) as part of synthesizing this specifier.  */
-  if (POSTCONDITION_P (contract))
+     onto that copy) as part of synthesizing this specifier.  CORE_FN takes
+     a result only if BASEFN returns one (build_predicate_core_function_1):
+     a void function's postcondition has none to pass.  */
+  if (POSTCONDITION_P (contract)
+      && !VOID_TYPE_P (TREE_TYPE (TREE_TYPE (basefn))))
     vec_safe_push (args, convert_result_for_base_contract
 			   (POSTCONDITION_IDENTIFIER (contract), basefn));
 
@@ -45463,8 +45466,10 @@ build_base_contract_expr (tree base_fn, tree_code kind, tree using_fndecl,
 	  if (!filter_parms || used_parms.contains (i))
 	    vec_safe_push (args, p);
       }
-      /* The override's result, as FN's postconditions see it.  */
-      if (POSTCONDITION_P (contract))
+      /* The override's result, as FN's postconditions see it; none if FN
+	 returns void (CORE_FN then takes no result).  */
+      if (POSTCONDITION_P (contract)
+	  && !VOID_TYPE_P (TREE_TYPE (TREE_TYPE (fn))))
 	vec_safe_push (args, convert_result_for_base_contract
 			       (POSTCONDITION_IDENTIFIER (contract), fn));
 
