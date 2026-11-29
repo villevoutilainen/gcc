@@ -230,7 +230,7 @@ in the following sections.
 -fcontract-disable-optimized-checks
 -fcontracts-client-check=@r{[}none@r{|}pre@r{|}all@r{]}
 -fcontracts-definition-check=@r{[}on@r{|}off@r{]}
--fcontracts-implicit-include
+-fcontracts-implicit-include  -fcontract-variant-mangling
 -fcoroutines  -fdiagnostics-all-candidates
 -fno-elide-constructors
 -fno-enforce-eh-specs
@@ -3482,6 +3482,40 @@ This option introduces the ability to disable callee/definition-side checks,
 which are otherwise enabled by default when the contracts feature is active.
 
 The variable @var{mode} has the values '@code{on}' and '@code{off}'.
+
+@opindex fcontract-variant-mangling
+@opindex fno-contract-variant-mangling
+@item -fcontract-variant-mangling
+An inline function, a template instantiation or another function with
+vague linkage is emitted by every translation unit that needs an
+out-of-line copy, and the linker keeps one.  Translation units built
+with different contract options (the evaluation semantic, the contract
+configurations, the group semantics, the sides that check, the violation
+information) can give such a function different code, and a translation
+unit can then end up calling another's copy: one that ignores a
+contract assertion this translation unit enforces, for example.
+
+With this option, a translation unit whose contract options differ from
+the defaults gives each vague-linkage function whose code depends on them
+a symbol of its own: the ordinary one with @samp{.contract_@var{hash}}
+appended, @var{hash} depending only on those options.  That covers a
+function with a contract assertion or contracts of its own, one calling
+a function with contracts, one referring to such a variant, and the
+virtual tables, thunks and aliases referring to variants.  Translation
+units built with the same options share the variants; one with the
+default options keeps the ordinary symbols.  Local static variables,
+their guards and typeinfo keep their ordinary names, shared by all
+variants.  A consequence is that the address of such a function can
+differ between translation units built with different contract options.
+
+A function named by an explicit instantiation declaration is
+instantiated to look at its code: if that depends on the contract
+options, the translation unit emits its own variant; otherwise it keeps
+referring to the explicit instantiation definition.  A variant in an
+explicit instantiation definition also keeps the ordinary symbol, as an
+alias.  A module records the contract options it was compiled with, and
+an importer names the variants among the module's definitions by those.
+A precompiled header built with other contract options is not used.
 
 @opindex fcontract-conveyor-proofs
 @opindex fno-contract-conveyor-proofs

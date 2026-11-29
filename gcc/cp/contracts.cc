@@ -51,6 +51,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "tree-pretty-print.h"
 #include "fold-const.h"
 #include "value-range.h"
+#include "md5.h"
 
 static tree contract_control_object_source (tree);
 
@@ -3788,6 +3789,13 @@ maybe_contract_wrap_call (tree fndecl, tree call)
   if (error_operand_p (fndecl) || !call || call == error_mark_node)
     return error_mark_node;
 
+  /* A call of a function with contracts may check them at the call, so
+     the caller's code depends on the contract options; even if this
+     translation unit's options check nothing there.  */
+  if (current_function_decl && !cp_unevaluated_operand
+      && get_fn_contract_specifiers (fndecl))
+    contract_variant_note_dependent (current_function_decl);
+
   /* D4324: mark the caller (current_function_decl) as possibly needing
      the oa_* walk if FNDECL's own precondition is conveyor- or
      symbolic-active -- a different, narrower notion than the has_
@@ -4847,6 +4855,12 @@ maybe_object_contract_check_call (tree function, tree call,
       || TREE_CODE (function) == FUNCTION_DECL
       || !get_fn_contract_specifiers (function))
     return call;
+
+  /* The callable object's contracts may be checked at this call, so the
+     caller's code depends on the contract options, whether or not this
+     translation unit's check any here.  */
+  if (!cp_unevaluated_operand)
+    contract_variant_note_dependent (current_function_decl);
 
   tree pre_check = get_or_build_object_contract_check_function (function,
 								 false);
@@ -47599,6 +47613,500 @@ build_contract_check (tree contract)
   TREE_SIDE_EFFECTS (cc_bind) = true;
   BIND_EXPR_BODY (cc_bind) = pop_stmt_list (BIND_EXPR_BODY (cc_bind));
   return contract_check_bind_done (cc_bind);
+}
+
+/* Contract variants of vague-linkage functions.
+
+   An inline function (or a template instantiation, or anything else
+   with vague linkage) is emitted by every translation unit that needs an
+   out-of-line copy, and the linker keeps one.  When translation units
+   disagree on how contract assertions are evaluated, those copies differ:
+   one checks, another does not, and a translation unit that enforces can
+   end up calling the copy that ignores.
+
+   So, with -fcontract-variant-mangling, a translation unit whose contract
+   options differ from the defaults (contract_variant_fingerprint,
+   c-common.h) gives each vague-linkage
+   function whose code depends on them a symbol of its own: the ordinary
+   one with ".contract_<hash of the fingerprint>" appended.  Translation
+   units built the same way share the variant; a translation unit with
+   the default options emits the ordinary symbol, unchanged.
+
+   A function depends on the contract options if
+     - its body has a contract_assert (contract_variant_note_dependent),
+     - it has preconditions or postconditions of its own, checked in its
+       definition,
+     - it calls a function with contracts, which may be checked at the
+       call (contract_variant_note_dependent; the body walk below also
+       finds the calls, direct and virtual, and address-takings, which
+       catches calls spliced in from default arguments and member
+       initializers),
+     - it is a contract wrapper or another contract helper, or
+     - it refers to a function or virtual table that is itself a variant,
+       or to an internal function that depends on the options: it calls,
+       or takes the address of, a symbol that differs.
+   A function with a strong definition is unique in the program, so a
+   reference to it never makes a variant; and the ordinary symbol of a
+   function, taken with &, is the variant this translation unit sees.
+
+   Everything in a COMDAT group is renamed together, the group too:
+   constructor and destructor aliases, thunks, and a class's virtual
+   tables (the primary one, its construction tables, its VTT), which a
+   COMDAT virtual table refers to variants of its inline virtual
+   functions makes a variant as well.  Function-local statics, their
+   guards and typeinfo keep their ordinary names: their names are derived
+   from the function's mangling, not from its assembler name, so every
+   variant of a function shares them.  */
+
+/* Note that the code of FN, a function being defined, depends on the
+   contract options, with an internal attribute: whatever this translation
+   unit's options, since the note travels with FN's definition into a
+   precompiled header or a module interface, to translation units whose
+   options may differ (and an imported body is already lowered: an
+   ignored contract_assert has left nothing in it).  */
+
+void
+contract_variant_note_dependent (tree fn)
+{
+  if (!flag_contracts || !fn || TREE_CODE (fn) != FUNCTION_DECL
+      || lookup_attribute ("contract dependent", DECL_ATTRIBUTES (fn)))
+    return;
+  DECL_ATTRIBUTES (fn) = tree_cons (get_identifier ("contract dependent"),
+				    NULL_TREE, DECL_ATTRIBUTES (fn));
+}
+
+/* True if DECL is defined here with vague linkage: another translation
+   unit may define it too, and the linker keeps one definition.  */
+
+static bool
+contract_variant_vague_p (tree decl)
+{
+  return (TREE_PUBLIC (decl) && !DECL_EXTERNAL (decl)
+	  && (DECL_COMDAT (decl) || DECL_ONE_ONLY (decl)));
+}
+
+/* True if DECL, a function with a body here, is an instantiation of a
+   template whose explicit instantiation definition is elsewhere (an
+   explicit instantiation declaration names it): it is instantiated here
+   only to look at its code (always_instantiate_p), and not emitted.  */
+
+static bool
+contract_variant_extern_instance_p (tree decl)
+{
+  if (TREE_CODE (decl) != FUNCTION_DECL || !TREE_PUBLIC (decl)
+      || !DECL_EXTERNAL (decl))
+    return false;
+  tree origin = decl;
+  if (DECL_LANG_SPECIFIC (decl) && DECL_CLONED_FUNCTION_P (decl))
+    origin = DECL_CLONED_FUNCTION (decl);
+  return (DECL_LANG_SPECIFIC (origin) && DECL_TEMPLATE_INFO (origin)
+	  && DECL_EXPLICIT_INSTANTIATION (origin));
+}
+
+/* True if DECL, defined here, is (part of) an explicit instantiation
+   definition: a function instantiated so, or the virtual table of a class
+   template specialization instantiated so.  */
+
+static bool
+contract_variant_explicit_definition_p (tree decl)
+{
+  if (DECL_EXTERNAL (decl))
+    return false;
+  if (TREE_CODE (decl) == FUNCTION_DECL)
+    {
+      tree origin = decl;
+      if (DECL_LANG_SPECIFIC (decl) && DECL_CLONED_FUNCTION_P (decl))
+	origin = DECL_CLONED_FUNCTION (decl);
+      return (DECL_LANG_SPECIFIC (origin) && DECL_TEMPLATE_INFO (origin)
+	      && DECL_EXPLICIT_INSTANTIATION (origin));
+    }
+  if (VAR_P (decl) && DECL_VIRTUAL_P (decl))
+    {
+      tree ctx = DECL_CONTEXT (decl);
+      return (ctx && CLASS_TYPE_P (ctx)
+	      && CLASSTYPE_EXPLICIT_INSTANTIATION (ctx)
+	      && !CLASSTYPE_INTERFACE_ONLY (ctx));
+    }
+  return false;
+}
+
+/* The function whose source FN's code came from: a constructor or
+   destructor clone's abstract original, or FN itself.  */
+
+static tree
+contract_variant_origin (tree fn)
+{
+  if (DECL_LANG_SPECIFIC (fn) && DECL_CLONED_FUNCTION_P (fn))
+    return DECL_CLONED_FUNCTION (fn);
+  return fn;
+}
+
+/* True if a call of FN, or a reference to it, may get a check of FN's
+   contracts at the caller.  */
+
+static bool
+contract_variant_contracted_callee_p (tree fn)
+{
+  if (TREE_CODE (fn) != FUNCTION_DECL || !DECL_LANG_SPECIFIC (fn))
+    return false;
+  if (DECL_CONTRACT_WRAPPER (fn))
+    return true;
+  return get_fn_contract_specifiers (contract_variant_origin (fn))
+	 != NULL_TREE;
+}
+
+/* True if FN's own code depends on the contract options, apart from what
+   it refers to.  */
+
+static bool
+contract_variant_own_p (tree fn)
+{
+  tree origin = contract_variant_origin (fn);
+  if (lookup_attribute ("contract dependent", DECL_ATTRIBUTES (fn))
+      || lookup_attribute ("contract dependent", DECL_ATTRIBUTES (origin)))
+    return true;
+  if (!DECL_LANG_SPECIFIC (origin))
+    return false;
+  if (DECL_CONTRACT_WRAPPER (origin)
+      || CONTRACT_HELPER (origin) != ldf_contract_none)
+    return true;
+  return get_fn_contract_specifiers (origin) != NULL_TREE;
+}
+
+/* The virtual function at vtable index TOKEN of class TYPE: what a
+   virtual call of it, through an object of static type TYPE, calls
+   statically -- and whose contracts it may check.  error_mark_node if not
+   found.  */
+
+static tree
+contract_variant_virtual_callee (tree type, HOST_WIDE_INT token)
+{
+  if (!type || !CLASS_TYPE_P (type) || !TYPE_BINFO (TYPE_MAIN_VARIANT (type)))
+    return error_mark_node;
+  for (tree v = BINFO_VIRTUALS (TYPE_BINFO (TYPE_MAIN_VARIANT (type))); v;
+       v = TREE_CHAIN (v))
+    {
+      tree fn = BV_FN (v);
+      if (TREE_CODE (fn) == FUNCTION_DECL && DECL_VINDEX (fn)
+	  && tree_fits_shwi_p (DECL_VINDEX (fn))
+	  && tree_to_shwi (DECL_VINDEX (fn)) == token)
+	return fn;
+    }
+  return error_mark_node;
+}
+
+/* What a definition refers to: the functions and variables whose symbols
+   it uses, and the functions it calls virtually (an OBJ_TYPE_REF holds no
+   FUNCTION_DECL), whose symbols it does not use; error_mark_node for a
+   virtual call whose function cannot be found.  */
+
+struct contract_variant_refs
+{
+  auto_vec<tree> symbols;
+  auto_vec<tree> virtuals;
+};
+
+/* walk_tree callback: add what *TP refers to, to the contract_variant_
+   refs DATA.  The initializer of a local automatic variable is
+   part of the code; a local static's is not.  */
+
+static tree
+contract_variant_refs_r (tree *tp, int *walk_subtrees, void *data)
+{
+  contract_variant_refs *refs = (contract_variant_refs *) data;
+  tree t = *tp;
+  if (TYPE_P (t))
+    *walk_subtrees = 0;
+  else if (TREE_CODE (t) == FUNCTION_DECL)
+    refs->symbols.safe_push (t);
+  else if (TREE_CODE (t) == OBJ_TYPE_REF)
+    {
+      tree token = OBJ_TYPE_REF_TOKEN (t);
+      refs->virtuals.safe_push (tree_fits_shwi_p (token)
+		       ? contract_variant_virtual_callee
+			   (obj_type_ref_class (t), tree_to_shwi (token))
+		       : error_mark_node);
+    }
+  else if (VAR_P (t))
+    {
+      refs->symbols.safe_push (t);
+      if (DECL_FUNCTION_SCOPE_P (t) && !TREE_STATIC (t)
+	  && DECL_INITIAL (t) && DECL_INITIAL (t) != error_mark_node)
+	cp_walk_tree (&DECL_INITIAL (t), contract_variant_refs_r, data,
+		      NULL);
+    }
+  return NULL_TREE;
+}
+
+/* Push onto REFS the functions and variables NODE's definition refers
+   to.  */
+
+static void
+contract_variant_collect_refs (symtab_node *node, contract_variant_refs *refs)
+{
+  tree decl = node->decl;
+  if (VAR_P (decl))
+    {
+      if (DECL_INITIAL (decl) && DECL_INITIAL (decl) != error_mark_node)
+	walk_tree_without_duplicates (&DECL_INITIAL (decl),
+				      contract_variant_refs_r, refs);
+      return;
+    }
+  cgraph_node *cnode = dyn_cast <cgraph_node *> (node);
+  if (!cnode)
+    return;
+  if (cnode->alias)
+    {
+      if (cnode->analyzed)
+	{
+	  if (symtab_node *target = cnode->get_alias_target ())
+	    refs->symbols.safe_push (target->decl);
+	}
+      else if (cnode->alias_target && DECL_P (cnode->alias_target))
+	refs->symbols.safe_push (cnode->alias_target);
+      return;
+    }
+  if (DECL_LANG_SPECIFIC (decl) && DECL_THUNK_P (decl))
+    {
+      refs->symbols.safe_push (THUNK_TARGET (decl));
+      return;
+    }
+  if (cnode->thunk)
+    {
+      for (cgraph_edge *e = cnode->callees; e; e = e->next_callee)
+	refs->symbols.safe_push (e->callee->decl);
+      return;
+    }
+  if (DECL_SAVED_TREE (decl))
+    {
+      hash_set<tree> pset;
+      cp_walk_tree (&DECL_SAVED_TREE (decl), contract_variant_refs_r, refs,
+		    &pset);
+    }
+  else if (cnode->analyzed)
+    {
+      /* Already lowered (an eager analysis did it): its call edges and
+	 references say what it refers to.  */
+      for (cgraph_edge *e = cnode->callees; e; e = e->next_callee)
+	refs->symbols.safe_push (e->callee->decl);
+      for (cgraph_edge *e = cnode->indirect_calls; e; e = e->next_callee)
+	if (cgraph_polymorphic_indirect_info *pii
+	      = dyn_cast <cgraph_polymorphic_indirect_info *> (e->indirect_info))
+	  refs->virtuals.safe_push (pii->usable_p ()
+			   ? contract_variant_virtual_callee (pii->otr_type,
+							      pii->otr_token)
+			   : error_mark_node);
+      ipa_ref *ref;
+      for (unsigned i = 0; cnode->iterate_reference (i, ref); i++)
+	refs->symbols.safe_push (ref->referred->decl);
+    }
+}
+
+/* At the end of the translation unit, give the vague-linkage functions
+   (and virtual tables) whose code depends on the contract options their
+   own symbols; see above.  */
+
+void
+contract_variant_mangle_at_eof ()
+{
+  if (!flag_contracts || !flag_contract_variant_mangling || seen_error ()
+      || flag_syntax_only)
+    return;
+
+  /* The suffix a variant gets: for the contract options its code was
+     compiled with, the same for every translation unit with the same
+     ones; empty for the default options, whose variants keep the ordinary
+     symbols.  This translation unit's options, or for a definition that
+     came from a module, the module's: its code was compiled there.  */
+  hash_set<symtab_node *> dependent;
+  char tu_hex[17];
+  module_contract_options_hex (contract_variant_fingerprint, tu_hex);
+  auto suffix_of = [&] (symtab_node *n) -> const char *
+    {
+      tree d = n->decl;
+      if (TREE_CODE (d) == FUNCTION_DECL)
+	{
+	  if (DECL_LANG_SPECIFIC (d) && DECL_THUNK_P (d))
+	    d = THUNK_TARGET (d);
+	  if (const char *m
+		= module_contract_options_of (contract_variant_origin (d)))
+	    return m;
+	}
+      return tu_hex;
+    };
+  /* Whether N gets a symbol of its own.  */
+  auto renames = [&] (symtab_node *n)
+    {
+      return (dependent.contains (n) && contract_variant_vague_p (n->decl)
+	      && *suffix_of (n));
+    };
+
+  /* The definitions to consider, and who refers to what.  */
+  auto_vec<symtab_node *> nodes;
+  hash_map<tree, auto_vec<symtab_node *>> referrers;
+  hash_map<tree, symtab_node *> node_of;
+  auto_vec<symtab_node *> work;
+  symtab_node *node;
+  FOR_EACH_SYMBOL (node)
+    {
+      if (!node->definition)
+	continue;
+      tree decl = node->decl;
+      if (VAR_P (decl) && !DECL_VIRTUAL_P (decl))
+	continue;
+      nodes.safe_push (node);
+      node_of.put (decl, node);
+    }
+  for (symtab_node *n : nodes)
+    {
+      contract_variant_refs refs;
+      contract_variant_collect_refs (n, &refs);
+      bool own = (TREE_CODE (n->decl) == FUNCTION_DECL
+		  && contract_variant_own_p (n->decl));
+      for (tree r : refs.symbols)
+	{
+	  if (contract_variant_contracted_callee_p (r))
+	    own = true;
+	  referrers.get_or_insert (r).safe_push (n);
+	}
+      /* A virtual call may check the contracts of the function it names
+	 (or, if that is unknown, any), but its code does not depend on
+	 which variant of an overrider the object's virtual table holds.  */
+      for (tree r : refs.virtuals)
+	if (r == error_mark_node || contract_variant_contracted_callee_p (r))
+	  own = true;
+      if (own && !dependent.add (n))
+	work.safe_push (n);
+    }
+
+  /* The COMDAT groups: everything in a group is renamed together.  */
+  hash_map<tree, auto_vec<symtab_node *>> groups;
+  for (symtab_node *n : nodes)
+    if (tree g = n->get_comdat_group_id ())
+      groups.get_or_insert (g).safe_push (n);
+
+  /* Close over the groups and the references.  */
+  while (!work.is_empty ())
+    {
+      symtab_node *n = work.pop ();
+      tree decl = n->decl;
+      if (tree g = n->get_comdat_group_id ())
+	for (symtab_node *m : *groups.get (g))
+	  if (!dependent.add (m))
+	    work.safe_push (m);
+      /* A reference to N makes its referrer differ only if N's symbol
+	 differs (an extern template instance's will, if N depends on the
+	 options), or N is a per-translation-unit copy.  */
+      if (TREE_PUBLIC (decl)
+	  && (!(contract_variant_vague_p (decl)
+		|| contract_variant_extern_instance_p (decl))
+	      || !*suffix_of (n)))
+	continue;
+      if (auto_vec<symtab_node *> *rs = referrers.get (decl))
+	for (symtab_node *r : *rs)
+	  if (!dependent.add (r))
+	    work.safe_push (r);
+    }
+
+  /* An extern template instance whose code depends on the options is
+     emitted here after all, as a variant with vague linkage: the explicit
+     instantiation definition may have been built with other options.
+     One whose code does not stays external, and keeps referring to that
+     definition.  Aliases (of constructors, destructors) after the
+     functions they alias, whose COMDAT group they join.  */
+  for (int pass = 0; pass < 2; pass++)
+    for (symtab_node *n : nodes)
+      {
+	tree decl = n->decl;
+	if (!dependent.contains (n) || !contract_variant_extern_instance_p (decl)
+	    || n->alias != (pass == 1) || !*suffix_of (n))
+	  continue;
+	DECL_EXTERNAL (decl) = 0;
+	DECL_NOT_REALLY_EXTERN (decl) = 1;
+	DECL_INTERFACE_KNOWN (decl) = 1;
+	if (pass == 0)
+	  comdat_linkage (decl);
+	else if (symtab_node *target
+		   = (n->analyzed ? n->get_alias_target ()
+		      : n->alias_target && DECL_P (n->alias_target)
+		      ? symtab_node::get (n->alias_target) : NULL))
+	  {
+	    DECL_COMDAT (decl) = DECL_COMDAT (target->decl);
+	    DECL_WEAK (decl) = DECL_WEAK (target->decl);
+	    n->set_comdat_group (target->get_comdat_group ());
+	  }
+      }
+  groups.empty ();
+  for (symtab_node *n : nodes)
+    if (tree g = n->get_comdat_group_id ())
+      groups.get_or_insert (g).safe_push (n);
+
+#if defined (NO_DOT_IN_LABEL)
+  const char *prefix = "_contract_";
+#else
+  const char *prefix = ".contract_";
+#endif
+  auto renamed = [&] (tree id, const char *hex)
+    {
+      return get_identifier (ACONCAT ((IDENTIFIER_POINTER (id), prefix, hex,
+				       NULL)));
+    };
+
+  /* An explicit instantiation definition keeps its plain symbol too, as an
+     alias of its variant: other translation units' explicit instantiation
+     declarations refer to it by that name -- those with default options
+     always, others when its code does not depend on the options there.  */
+  auto_vec<std::pair<symtab_node *, tree>> plain_aliases;
+  for (symtab_node *n : nodes)
+    if (renames (n) && !n->alias
+	&& contract_variant_explicit_definition_p (n->decl))
+      plain_aliases.safe_push ({n, copy_decl (n->decl)});
+
+  /* Rename.  Groups first, by their current names, then the symbols.  */
+  for (auto it = groups.begin (); it != groups.end (); ++it)
+    {
+      const char *hex = NULL;
+      for (symtab_node *m : (*it).second)
+	if (renames (m))
+	  hex = suffix_of (m);
+      if (hex)
+	{
+	  tree ng = renamed ((*it).first, hex);
+	  for (symtab_node *m : (*it).second)
+	    m->set_comdat_group (ng);
+	}
+    }
+  for (symtab_node *n : nodes)
+    if (renames (n))
+      {
+	/* The front end's SET_DECL_ASSEMBLER_NAME (overwrite_mangling)
+	   removes a renamed implicit alias -- a constructor or destructor
+	   variant aliasing another -- from the symbol table; this one is
+	   renamed, not replaced, so keep it.  */
+	bool implicit_alias = n->cpp_implicit_alias;
+	n->cpp_implicit_alias = false;
+	symtab->change_decl_assembler_name
+	  (n->decl, renamed (DECL_ASSEMBLER_NAME (n->decl), suffix_of (n)));
+	n->cpp_implicit_alias = implicit_alias;
+      }
+  for (auto &p : plain_aliases)
+    {
+      symtab_node *n = p.first;
+      tree alias = p.second;
+      DECL_ARTIFICIAL (alias) = true;
+      DECL_IGNORED_P (alias) = true;
+      symtab_node *a;
+      if (TREE_CODE (alias) == FUNCTION_DECL)
+	{
+	  DECL_SAVED_TREE (alias) = NULL_TREE;
+	  DECL_STRUCT_FUNCTION (alias) = NULL;
+	  a = cgraph_node::create_same_body_alias (alias, n->decl);
+	}
+      else
+	a = varpool_node::create_extra_name_alias (alias, n->decl);
+      if (a)
+	a->set_comdat_group (n->get_comdat_group ());
+    }
 }
 
 /* A GC'd hash table keyed by tree pointers doesn't survive a PCH: writing

@@ -6364,6 +6364,11 @@ c_parse_final_cleanups (void)
      comment (profiles.cc) for why a vague-linkage function specifically
      cannot be safely analyzed any earlier than this exact point.  */
   profiles_eager_check_drain_at_eof ();
+
+  /* Give the vague-linkage functions whose code depends on this
+     translation unit's (non-default) contract options their own
+     symbols.  Last: every definition is here now.  */
+  contract_variant_mangle_at_eof ();
 }
 
 /* Perform any post compilation-proper cleanups for the C++ front-end.

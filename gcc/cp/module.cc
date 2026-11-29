@@ -236,6 +236,7 @@ Classes used:
 /* This TU doesn't need or want to see the networking.  */
 #define CODY_NETWORKING 0
 #include "mapper-client.h"
+#include "md5.h"
 #include <zlib.h> // for crc32, crc32_combine
 
 #if 0 // 1 for testing no mmap
@@ -17330,6 +17331,10 @@ private:
 
 char *module_state_config::dialect;
 
+/* For each imported module, the suffix (module_contract_options_hex) for
+   the contract options it was compiled with.  */
+static hash_map<module_state *, const char *> *module_contract_options;
+
 /* Generate a string of the significant compilation options.
    Generally assume the user knows what they're doing, in the same way
    that object files can be mixed.  */
@@ -20821,6 +20826,13 @@ module_state::write_config (elf_out *to, module_state_config &config,
 
   cfg.str (config.dialect_str);
   cfg.u (extensions);
+  /* The contract options its definitions were compiled with: importers
+     with -fcontract-variant-mangling name their variants by these.  */
+  {
+    char hex[17];
+    module_contract_options_hex (contract_options_fingerprint, hex);
+    cfg.str (hex);
+  }
 
   /* Global tree information.  We write the globals crc separately,
      rather than mix it directly into the overall crc, as it is used
@@ -21015,6 +21027,18 @@ module_state::read_config (module_state_config &config, bool complain)
 	goto done;
       }
     extensions = ext;
+  }
+
+  /* The contract options its definitions were compiled with.  */
+  {
+    const char *their_contract = cfg.str ();
+    if (!cfg.get_overrun ())
+      {
+	if (!module_contract_options)
+	  module_contract_options = new hash_map<module_state *,
+						 const char *>;
+	module_contract_options->put (this, xstrdup (their_contract));
+      }
   }
 
   /* Check global trees.  */
@@ -22018,6 +22042,41 @@ get_originating_module (tree decl, bool global_m1)
 
 /* DECL is imported, return which module imported it.
    If FLEXIBLE, return -1 if not found, otherwise checking ICE.  */
+
+/* The suffix (contract_variant_mangle_at_eof) for the contract options
+   whose fingerprint (c-common.h) is FP, in HEX: the first half of its MD5
+   in hex, or "" for the default options.  */
+
+void
+module_contract_options_hex (const char *fp, char hex[17])
+{
+  hex[0] = '\0';
+  if (!fp)
+    return;
+  unsigned char digest[16];
+  md5_buffer (fp, strlen (fp), digest);
+  for (int i = 0; i < 8; i++)
+    sprintf (hex + 2 * i, "%02x", digest[i]);
+}
+
+/* If the definition of FN, a function, came from a module, the suffix
+   (module_contract_options_hex) for the contract options that module was
+   compiled with; otherwise NULL.  */
+
+const char *
+module_contract_options_of (tree fn)
+{
+  if (!module_contract_options || !DECL_LANG_SPECIFIC (fn)
+      || !DECL_MODULE_IMPORT_P (fn))
+    return NULL;
+  unsigned index = import_entity_index (fn, true);
+  if (index == ~(~0u >> 1))
+    return NULL;
+  module_state *module = import_entity_module (index);
+  if (const char **hex = module_contract_options->get (module))
+    return *hex;
+  return NULL;
+}
 
 unsigned
 get_importing_module (tree decl, bool flexible)

@@ -135,6 +135,7 @@ static void check_deps_environment_vars (void);
 static void handle_deferred_opts (void);
 static void handle_contract_group_semantics (void);
 static void handle_contract_configuration (void);
+static void contract_variant_fingerprint_finish (void);
 static void handle_profiles_enforce_option (void);
 static void handle_profiles_warning_option (void);
 static void sanitize_cpp_opts (void);
@@ -908,6 +909,7 @@ c_common_post_options (const char **pfilename)
   handle_deferred_opts ();
   handle_contract_group_semantics ();
   handle_contract_configuration ();
+  contract_variant_fingerprint_finish ();
   handle_profiles_enforce_option ();
   handle_profiles_warning_option ();
 
@@ -1708,6 +1710,65 @@ handle_deferred_opts (void)
    non-C++ front end.  */
 vec<contract_group_semantic_entry> contract_group_semantic_table;
 
+/* The contract options fingerprints (c-common.h): every option of this
+   translation unit that changes the code generated for contract
+   assertions, as text, or NULL when they are all at their defaults; the
+   second only with -fcontract-variant-mangling.  */
+const char *contract_options_fingerprint;
+const char *contract_variant_fingerprint;
+
+/* Append KEY and VALUE, and a separator, to contract_options_
+   fingerprint.  */
+static void
+contract_variant_fingerprint_add (const char *key, const char *value)
+{
+  const char *old = contract_options_fingerprint;
+  contract_options_fingerprint = concat (old ? old : "", key, value, "\n",
+					 NULL);
+  free (const_cast<char *> (old));
+}
+
+/* Add the scalar contract options that differ from their defaults to
+   contract_options_fingerprint, after the configurations and group
+   semantics (which add themselves as they are parsed); leave it NULL if
+   nothing differs, or if contracts are off.  contract_variant_
+   fingerprint is the same, with -fcontract-variant-mangling.  */
+static void
+contract_variant_fingerprint_finish (void)
+{
+  if (!flag_contracts)
+    {
+      free (const_cast<char *> (contract_options_fingerprint));
+      contract_options_fingerprint = NULL;
+      return;
+    }
+  char buf[32];
+  if (flag_contract_evaluation_semantic != 3)
+    {
+      sprintf (buf, "%d", flag_contract_evaluation_semantic);
+      contract_variant_fingerprint_add ("semantic:", buf);
+    }
+  if (flag_contract_violation_information != 1)
+    {
+      sprintf (buf, "%d", flag_contract_violation_information);
+      contract_variant_fingerprint_add ("information:", buf);
+    }
+  if (flag_contract_client_check != 0)
+    {
+      sprintf (buf, "%d", flag_contract_client_check);
+      contract_variant_fingerprint_add ("client:", buf);
+    }
+  if (flag_contracts_definition_check != 1)
+    {
+      sprintf (buf, "%d", flag_contracts_definition_check);
+      contract_variant_fingerprint_add ("definition:", buf);
+    }
+  if (flag_contract_symbolic_runtime_checks)
+    contract_variant_fingerprint_add ("symbolic-runtime:", "1");
+  if (flag_contract_variant_mangling)
+    contract_variant_fingerprint = contract_options_fingerprint;
+}
+
 /* Parse and validate every deferred
    -fcontracts-group-evaluation-semantic=group:semantic occurrence (see
    this file's own OPT_fcontracts_group_evaluation_semantic_ case,
@@ -1757,6 +1818,7 @@ handle_contract_group_semantics (void)
 		 colon + 1, arg);
 	  continue;
 	}
+      contract_variant_fingerprint_add ("group:", arg);
 
       contract_group_semantic_entry entry
 	= { xstrndup (arg, colon - arg), semantic };
@@ -2204,7 +2266,10 @@ handle_contract_configuration (void)
     {
       struct deferred_opt *opt = &deferred_opts[i];
       if (opt->code == OPT_fcontract_configuration_)
-	parse_contract_configuration (opt->arg, "-fcontract-configuration");
+	{
+	  contract_variant_fingerprint_add ("config:", opt->arg);
+	  parse_contract_configuration (opt->arg, "-fcontract-configuration");
+	}
       else if (opt->code == OPT_fcontract_configuration_file_)
 	{
 	  FILE *f = fopen (opt->arg, "r");
@@ -2228,6 +2293,9 @@ handle_contract_configuration (void)
 	    }
 	  fclose (f);
 	  text[len] = '\0';
+	  /* The file's contents, not its path: translation units naming
+	     different files with the same configuration agree.  */
+	  contract_variant_fingerprint_add ("config:", text);
 	  parse_contract_configuration (text, opt->arg);
 	  XDELETEVEC (text);
 	}

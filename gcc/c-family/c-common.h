@@ -1751,6 +1751,19 @@ extern tree braced_lists_to_strings (tree, tree);
 struct contract_group_semantic_entry { const char *name; unsigned semantic; };
 extern vec<contract_group_semantic_entry> contract_group_semantic_table;
 
+/* Every option of this translation unit that changes the code generated
+   for contract assertions (the evaluation semantic, the P3595
+   configurations, the group semantics, which sides check, the violation
+   information), as text; NULL when all are at their defaults, and
+   without -fcontract-variant-mangling.  A
+   translation unit whose fingerprint is not NULL gives the vague-linkage
+   functions whose code depends on it their own symbols (cp/contracts.cc,
+   contract_variant_mangle_at_eof).  */
+extern const char *contract_variant_fingerprint;
+/* The same, whether or not -fcontract-variant-mangling is given: a
+   precompiled header records it (c-pch.cc).  */
+extern const char *contract_options_fingerprint;
+
 /* One entry of a P3595 contract configuration
    (-fcontract-configuration=<json>, -fcontract-configuration-file=<path>):
    which contract assertions it matches, and the evaluation semantic it

@@ -29,6 +29,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "langhooks.h"
 #include "hosthooks.h"
 #include "diagnostic.h"
+#include "md5.h"
 
 /* This is a list of flag variables that must match exactly, and their
    names for the error message.  The possible values for *flag_var must
@@ -54,6 +55,8 @@ enum {
 struct c_pch_validity
 {
   uint32_t pch_write_symbols;
+  /* The MD5 of contract_options_fingerprint.  */
+  unsigned char contract_options[16];
   signed char match[MATCH_SIZE];
   size_t target_data_length;
 };
@@ -83,6 +86,15 @@ get_ident (void)
   return result;
 }
 
+/* Set DIGEST to the MD5 of this translation unit's contract options.  */
+
+static void
+contract_options_digest (unsigned char digest[16])
+{
+  const char *fp = contract_options_fingerprint;
+  md5_buffer (fp ? fp : "", fp ? strlen (fp) : 0, digest);
+}
+
 /* Whether preprocessor state should be saved by pch_init.  */
 
 static bool pch_ready_to_save_cpp_state = false;
@@ -109,6 +121,7 @@ pch_init (void)
 
   memset (&v, '\0', sizeof (v));
   v.pch_write_symbols = write_symbols;
+  contract_options_digest (v.contract_options);
   {
     size_t i;
     for (i = 0; i < MATCH_SIZE; i++)
@@ -263,6 +276,23 @@ c_common_valid_pch (cpp_reader *pfile, const char *name, int fd)
       free (created_str);
       free (used_str);
       return 2;
+    }
+
+  /* With -fcontract-variant-mangling, the functions defined in the PCH
+     must have been compiled with this translation unit's contract
+     options: a function whose code depends on them is given a symbol for
+     these options.  */
+  if (flag_contract_variant_mangling)
+    {
+      unsigned char digest[16];
+      contract_options_digest (digest);
+      if (memcmp (digest, v.contract_options, 16) != 0)
+	{
+	  cpp_warning (pfile, CPP_W_INVALID_PCH,
+		       "%s: created with other contract options, but used "
+		       "with %<-fcontract-variant-mangling%>", name);
+	  return 2;
+	}
     }
 
   /* Check flags that must match exactly.  */

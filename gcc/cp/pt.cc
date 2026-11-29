@@ -13045,7 +13045,10 @@ tsubst_contract (tree decl, tree t, tree args, tsubst_flags_t complain,
      but its ASSERTION_STMT/PRECONDITION_STMT/POSTCONDITION_STMT code
      is preserved verbatim through substitution either way).  */
   if (TREE_CODE (t) == ASSERTION_STMT && current_function_decl)
-    SET_DECL_MIGHT_NEED_OA_SCAN_P (current_function_decl);
+    {
+      SET_DECL_MIGHT_NEED_OA_SCAN_P (current_function_decl);
+      contract_variant_note_dependent (current_function_decl);
+    }
 
   /* Rebuild the result variable, if present.  */
   tree oldvar = NULL_TREE;
@@ -30161,7 +30164,14 @@ always_instantiate_p (tree decl)
      DECL_DECLARED_INLINE_P, rather than possibly_inlined_p.  */
   return ((TREE_CODE (decl) == FUNCTION_DECL
 	   && (DECL_DECLARED_INLINE_P (decl)
-	       || type_uses_auto (TREE_TYPE (TREE_TYPE (decl)))))
+	       || type_uses_auto (TREE_TYPE (TREE_TYPE (decl)))
+	       /* With -fcontract-variant-mangling and non-default contract
+		  options, whether this translation unit must emit its own
+		  variant of a function whose explicit instantiation
+		  definition is elsewhere -- built with other options,
+		  perhaps -- depends on its code: contract_variant_mangle_
+		  at_eof decides, from the instantiated body.  */
+	       || contract_variant_fingerprint))
 	  /* And we need to instantiate static data members so that
 	     their initializers are available in integral constant
 	     expressions.  */

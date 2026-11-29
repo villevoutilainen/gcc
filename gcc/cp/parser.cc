@@ -35488,6 +35488,9 @@ cp_parser_contract_assert (cp_parser *parser, cp_token *token)
   if (!cp_parser_require (parser, CPP_SEMICOLON, RT_SEMICOLON))
     return error_mark_node;
 
+  /* The function's code depends on the contract options, whatever they
+     make of this assertion -- even nothing.  */
+  contract_variant_note_dependent (current_function_decl);
   add_stmt (contract);
   return contract;
 }

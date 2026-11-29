@@ -2027,6 +2027,10 @@ C++ ObjC++ RejectNegative Joined Var(flag_dump_contract_proofs)
 -fcontract-conveyor-proofs (proven or disproven; nothing is emitted for
 an obligation left unknown, since there is no proof to certify).
 
+fcontract-variant-mangling
+C++ ObjC++ Var(flag_contract_variant_mangling) Init(0)
+Give the vague-linkage functions whose code depends on non-default contract options symbols of their own.
+
 fcontracts-implicit-include
 C++ ObjC++ Var(flag_contracts_implicit_include) Init(0)
 -fcontracts-implicit-include	Implicitly #include <contracts> before the
