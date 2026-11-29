@@ -1754,12 +1754,14 @@ extern vec<contract_group_semantic_entry> contract_group_semantic_table;
 /* Every option of this translation unit that changes the code generated
    for contract assertions (the evaluation semantic, the P3595
    configurations, the group semantics, which sides check, the violation
-   information), as text; NULL when all are at their defaults, and
-   without -fcontract-variant-mangling.  A
-   translation unit whose fingerprint is not NULL gives the vague-linkage
-   functions whose code depends on it their own symbols (cp/contracts.cc,
-   contract_variant_mangle_at_eof).  */
+   information), as text, with -fcontract-variant-mangling (CONTRACT_
+   DEFAULT_OPTIONS_FINGERPRINT when all are at their defaults); NULL
+   without it.  A translation unit whose fingerprint is not NULL gives the
+   vague-linkage functions whose code depends on it their own symbols
+   (cp/contracts.cc, contract_variant_mangle_at_eof).  */
 extern const char *contract_variant_fingerprint;
+/* contract_variant_fingerprint for the default contract options.  */
+#define CONTRACT_DEFAULT_OPTIONS_FINGERPRINT "default\n"
 /* The same, whether or not -fcontract-variant-mangling is given: a
    precompiled header records it (c-pch.cc).  */
 extern const char *contract_options_fingerprint;

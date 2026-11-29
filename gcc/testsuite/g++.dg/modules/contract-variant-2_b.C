@@ -4,5 +4,4 @@ import N;
 
 int use2 (int x) { return f2 (x); }
 
-// { dg-final { scan-assembler {_ZW1N2f2i:} } }
-// { dg-final { scan-assembler-not {_ZW1N2f2i\.contract_} } }
+// { dg-final { scan-assembler {_ZW1N2f2i\.contract_de2b14ae7499f907:} } }

@@ -3495,15 +3495,20 @@ information) can give such a function different code, and a translation
 unit can then end up calling another's copy: one that ignores a
 contract assertion this translation unit enforces, for example.
 
-With this option, a translation unit whose contract options differ from
-the defaults gives each vague-linkage function whose code depends on them
-a symbol of its own: the ordinary one with @samp{.contract_@var{hash}}
-appended, @var{hash} depending only on those options.  That covers a
+With this option, a translation unit gives each vague-linkage function
+whose code depends on its contract options a symbol of its own: the
+ordinary one with @samp{.contract_@var{hash}} appended, @var{hash}
+depending only on those options.  The default options have a
+@var{hash} of their own too, so that such code is not mixed with code
+that has no contracts at all, such as the code of a translation unit
+without the standard library's contract-based hardening.  That covers a
 function with a contract assertion or contracts of its own, one calling
 a function with contracts, one referring to such a variant, and the
 virtual tables, thunks and aliases referring to variants.  Translation
-units built with the same options share the variants; one with the
-default options keeps the ordinary symbols.  Local static variables,
+units built with the same options share the variants; functions whose
+code does not depend on contract options, and every function in a
+translation unit built without this option, keep the ordinary symbols.
+Local static variables,
 their guards and typeinfo keep their ordinary names, shared by all
 variants.  A consequence is that the address of such a function can
 differ between translation units built with different contract options.

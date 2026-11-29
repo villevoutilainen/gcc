@@ -1765,8 +1765,16 @@ contract_variant_fingerprint_finish (void)
     }
   if (flag_contract_symbolic_runtime_checks)
     contract_variant_fingerprint_add ("symbolic-runtime:", "1");
+  /* With -fcontract-variant-mangling, the default options get a suffix
+     of their own too (a marker no real fingerprint, made of KEY:VALUE
+     lines, can equal): code that depends on the contract options, even
+     with the default ones, must not be mixed with code that has no
+     contracts at all -- a translation unit with the standard library's
+     contract-based hardening, say, and one without it.  */
   if (flag_contract_variant_mangling)
-    contract_variant_fingerprint = contract_options_fingerprint;
+    contract_variant_fingerprint
+      = contract_options_fingerprint ? contract_options_fingerprint
+				     : CONTRACT_DEFAULT_OPTIONS_FINGERPRINT;
 }
 
 /* Parse and validate every deferred

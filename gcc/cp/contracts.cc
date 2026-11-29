@@ -47624,13 +47624,15 @@ build_contract_check (tree contract)
    one checks, another does not, and a translation unit that enforces can
    end up calling the copy that ignores.
 
-   So, with -fcontract-variant-mangling, a translation unit whose contract
-   options differ from the defaults (contract_variant_fingerprint,
-   c-common.h) gives each vague-linkage
-   function whose code depends on them a symbol of its own: the ordinary
-   one with ".contract_<hash of the fingerprint>" appended.  Translation
-   units built the same way share the variant; a translation unit with
-   the default options emits the ordinary symbol, unchanged.
+   So, with -fcontract-variant-mangling, a translation unit gives each
+   vague-linkage function whose code depends on its contract options
+   (contract_variant_fingerprint, c-common.h) a symbol of its own: the
+   ordinary one with ".contract_<hash of the fingerprint>" appended.
+   Translation units built the same way share the variant.  The default
+   options have a suffix too (CONTRACT_DEFAULT_OPTIONS_FINGERPRINT): code
+   depending on them must not be mixed with code that has no contracts at
+   all, such as that of a translation unit without the standard library's
+   contract-based hardening.  Without the option, nothing is renamed.
 
    A function depends on the contract options if
      - its body has a contract_assert (contract_variant_note_dependent),
@@ -47915,12 +47917,17 @@ contract_variant_mangle_at_eof ()
 
   /* The suffix a variant gets: for the contract options its code was
      compiled with, the same for every translation unit with the same
-     ones; empty for the default options, whose variants keep the ordinary
-     symbols.  This translation unit's options, or for a definition that
-     came from a module, the module's: its code was compiled there.  */
+     ones; the default options have one too (CONTRACT_DEFAULT_OPTIONS_
+     FINGERPRINT), so that code depending on them is not mixed with code
+     that has no contracts at all.  This translation unit's options, or for
+     a definition that came from a module, the module's: its code was
+     compiled there.  A module records the empty suffix for the default
+     options; its definitions get the default options' suffix here.  */
   hash_set<symtab_node *> dependent;
-  char tu_hex[17];
+  char tu_hex[17], default_hex[17];
   module_contract_options_hex (contract_variant_fingerprint, tu_hex);
+  module_contract_options_hex (CONTRACT_DEFAULT_OPTIONS_FINGERPRINT,
+			       default_hex);
   auto suffix_of = [&] (symtab_node *n) -> const char *
     {
       tree d = n->decl;
@@ -47930,7 +47937,7 @@ contract_variant_mangle_at_eof ()
 	    d = THUNK_TARGET (d);
 	  if (const char *m
 		= module_contract_options_of (contract_variant_origin (d)))
-	    return m;
+	    return *m ? m : default_hex;
 	}
       return tu_hex;
     };
