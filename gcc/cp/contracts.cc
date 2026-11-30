@@ -4353,6 +4353,21 @@ remap_object_contract (tree contract, tree dst_parms)
       decl_map.put (TREE_VALUE (sp), dp);
     }
 
+  /* The result identifier itself stays as it is (see above), except for
+     its context: rebuild_postconditions makes it DST_FN's, and requires
+     it to have none or that one. A pointer declared at block scope gave
+     it the enclosing function's when it was parsed, so map it to a copy
+     without one.  */
+  if (POSTCONDITION_P (stmt))
+    if (tree var = POSTCONDITION_IDENTIFIER (stmt))
+      if (DECL_P (var) && DECL_CONTEXT (var))
+	{
+	  tree copy = copy_node (var);
+	  DECL_CONTEXT (copy) = NULL_TREE;
+	  decl_map.put (var, copy);
+	  POSTCONDITION_IDENTIFIER (stmt) = copy;
+	}
+
   walk_tree (&CONTRACT_CONDITION (stmt), object_contract_remap_r, &decl_map,
 	     NULL);
   return stmt;
