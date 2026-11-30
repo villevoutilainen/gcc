@@ -791,6 +791,10 @@ extern bool oa_relational_literal_holds (tree_code code, tree a, tree b);
 /* Is CONTRACT (a PRECONDITION_STMT/POSTCONDITION_STMT belonging to
    OWNER_FN) currently conveyor-active (non-ignored)?  */
 extern bool oa_contract_conveyor_active_public (tree contract, tree owner_fn);
+/* Whether CONTRACT's control object is side_effect_free (or conveyor) and
+   active: the side-effect checks of its predicate apply.  */
+extern bool oa_contract_side_effect_free_active_public (tree contract,
+							tree owner_fn);
 
 /* Whether an unprovable conjunct of CONTRACT (of OWNER_FN) is an error
    ("cannot prove") rather than a warning ("cannot verify"): its control

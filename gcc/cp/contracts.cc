@@ -824,49 +824,48 @@ conveyor_check_contract_check (tree contract, contract_check_side side,
   bool reported;
   if (need == restriction_level::side_effect_free)
     {
+      /* "side_effect_free" through %s: -Wformat-diag wants an identifier
+	 in a format quoted.  */
+      const char *sef = "side_effect_free";
       if (TREE_CODE (contract) == ASSERTION_STMT)
 	reported = conveyor_rule_error_at (loc, "%<contract_assert%> in "
-					   "side_effect_free function %qD "
-					   "does not have a side_effect_free "
-					   "or conveyor control object", fn);
+					   "%s function %qD does not have a "
+					   "%s or conveyor control object",
+					   sef, fn, sef);
       else if (side == ccs_definition)
 	reported = conveyor_rule_error_at (loc, POSTCONDITION_P (contract)
-					   ? G_("postcondition of "
-						"side_effect_free function %qD "
-						"is checked in its definition "
-						"but does not have a "
-						"side_effect_free or conveyor "
-						"control object")
-					   : G_("precondition of "
-						"side_effect_free function %qD "
-						"is checked in its definition "
-						"but does not have a "
-						"side_effect_free or conveyor "
-						"control object"), fn);
+					   ? G_("postcondition of %s function "
+						"%qD is checked in its "
+						"definition but does not have "
+						"a %s or conveyor control "
+						"object")
+					   : G_("precondition of %s function "
+						"%qD is checked in its "
+						"definition but does not have "
+						"a %s or conveyor control "
+						"object"), sef, fn, sef);
       else
 	{
 	  reported = conveyor_rule_error_at (input_location,
 					     POSTCONDITION_P (contract)
 					     ? G_("postcondition of %qD is "
-						  "checked by its caller, a "
-						  "side_effect_free function "
-						  "or predicate, but does not "
-						  "have a side_effect_free or "
+						  "checked by its caller, a %s "
+						  "function or predicate, but "
+						  "does not have a %s or "
 						  "conveyor control object")
 					     : G_("precondition of %qD is "
-						  "checked by its caller, a "
-						  "side_effect_free function "
-						  "or predicate, but does not "
-						  "have a side_effect_free or "
-						  "conveyor control object"), fn);
+						  "checked by its caller, a %s "
+						  "function or predicate, but "
+						  "does not have a %s or "
+						  "conveyor control object"),
+					     fn, sef, sef);
 	  if (reported)
 	    inform (loc, "declared here");
 	}
       if (reported)
-	inform (loc, "a contract check that is part of the code of a "
-		"side_effect_free function or predicate must be a "
-		"side_effect_free or conveyor check, whether or not it is "
-		"ignored");
+	inform (loc, "a contract check that is part of the code of a %s "
+		"function or predicate must be a %s or conveyor check, "
+		"whether or not it is ignored", sef, sef);
       return;
     }
   if (TREE_CODE (contract) == ASSERTION_STMT)
@@ -4174,6 +4173,20 @@ maybe_contract_wrap_call (tree fndecl, tree call)
 	      break;
 	    }
 	}
+      /* A side_effect_free function's body is walked only for Q2: when it
+	 lends something through a non-const reference parameter of a
+	 side_effect_free or conveyor callee (oa_handle_call_precondition_
+	 obligation).  A conveyor body is always walked.  */
+      if (DECL_DECLARED_SIDE_EFFECT_FREE_P (current_function_decl)
+	  && DECL_SIDE_EFFECT_FREE_OR_CONVEYOR_P (fndecl))
+	for (tree parm = FUNCTION_FIRST_USER_PARM (fndecl); parm;
+	     parm = DECL_CHAIN (parm))
+	  if (TYPE_REF_P (TREE_TYPE (parm))
+	      && !CP_TYPE_CONST_P (TREE_TYPE (TREE_TYPE (parm))))
+	    {
+	      SET_DECL_MIGHT_NEED_OA_SCAN_P (current_function_decl);
+	      break;
+	    }
     }
 
   /* Whether the call needs a wrapper is asked of the wrapper's side
@@ -24359,6 +24372,40 @@ oa_contract_conveyor_active_p (tree contract, tree owner_fn = NULL_TREE)
   return !contract_control_is_ignored (ctrl, side, owner_fn);
 }
 
+/* D4324: oa_contract_conveyor_active_p for side_effect_free: whether
+   CONTRACT's control object is side_effect_free (or conveyor, which
+   implies it) and active.  Only the side-effect scans ask this
+   (predicate mutation, writable indirections, Q2): a side_effect_free
+   contract gets no UB checks and establishes no facts.  */
+
+static bool
+oa_contract_side_effect_free_active_p (tree contract,
+				       tree owner_fn = NULL_TREE)
+{
+  if (!owner_fn)
+    owner_fn = current_function_decl;
+  contract_config_scope ccs (contract, owner_fn);
+  tree ctrl = CONTRACT_CONTROL_OBJECT (contract);
+  if (!ctrl || !flag_contract_control_objects)
+    return false;
+  if (oa_validating_declaration && owner_fn == oa_validating_declaration)
+    return (contract_control_side_effect_free_like (ctrl, ccs_definition,
+						    owner_fn)
+	    || contract_control_side_effect_free_like (ctrl, ccs_wrapper,
+						       owner_fn));
+  contract_check_side side = contract_side_of (contract, owner_fn);
+  if (!contract_control_side_effect_free_like (ctrl, side, owner_fn))
+    return false;
+  return !contract_control_is_ignored (ctrl, side, owner_fn);
+}
+
+/* D4324: true while the condition of a side_effect_free or conveyor
+   contract is scanned for its calls (oa_scan_item7_in_expr): a call in
+   it to a side_effect_free callee then gets Q2 and the writable-
+   indirection check, as one to a conveyor callee does from any
+   predicate.  */
+static bool oa_predicate_side_effect_free;
+
 /* -fcontract-symbolic-proofs: does CONTRACT (a PRECONDITION_STMT/
    POSTCONDITION_STMT belonging to OWNER_FN) currently have an active
    (non-ignored) symbolic control object?  Mirrors oa_contract_conveyor_
@@ -25379,6 +25426,10 @@ oa_call_result_owned_p (tree call, oa_env &env, bool in_predicate_context)
   return true;
 }
 
+/* The level of the predicate oa_scan_predicate_mutation_ownership_in_expr
+   scans, for its diagnostics: "conveyor" or "side_effect_free".  */
+static const char *oa_mutation_scan_level = "conveyor";
+
 /* D4324/P2680 (Ville, 2026-09-02, .claude/plans/lazy-stirring-pearl.md):
    a NEW mandatory scan -- a conveyor-flavored contract condition's own
    text (pre<>/post<>/contract_assert<>, any of them, whichever ones are
@@ -25448,19 +25499,19 @@ oa_scan_predicate_mutation_ownership_in_expr (tree *expr, oa_env &env)
 	{
 	case MODIFY_EXPR:
 	  target = TREE_OPERAND (t, 0);
-	  what = G_("assignment to %qE not permitted in a conveyor "
+	  what = G_("assignment to %qE not permitted in a %s "
 		    "predicate or assert condition");
 	  break;
 	case PREINCREMENT_EXPR:
 	case POSTINCREMENT_EXPR:
 	  target = TREE_OPERAND (t, 0);
-	  what = G_("increment of %qE not permitted in a conveyor "
+	  what = G_("increment of %qE not permitted in a %s "
 		    "predicate or assert condition");
 	  break;
 	case PREDECREMENT_EXPR:
 	case POSTDECREMENT_EXPR:
 	  target = TREE_OPERAND (t, 0);
-	  what = G_("decrement of %qE not permitted in a conveyor "
+	  what = G_("decrement of %qE not permitted in a %s "
 		    "predicate or assert condition");
 	  break;
 	default:
@@ -25471,7 +25522,8 @@ oa_scan_predicate_mutation_ownership_in_expr (tree *expr, oa_env &env)
       if (!oa_reference_owned_p (target, *e, /*asking_about_pointer_value=*/false,
 				  /*in_predicate_context=*/true, &reason))
 	{
-	  oa_error_at (EXPR_LOCATION (t), what, target);
+	  oa_error_at (EXPR_LOCATION (t), what, target,
+		       oa_mutation_scan_level);
 	  if (const char *why = oa_unprovable_reason_text (reason))
 	    oa_inform (EXPR_LOCATION (t), "%s", _(why));
 	}
@@ -26268,10 +26320,16 @@ oa_handle_call_precondition_obligation (tree call, oa_env &env,
      e.g. unique_ptr's own (non-conveyor) destructor merely for calling
      std::move on a reference to its own already-owned 'this' state,
      reached through a non-conveyor accessor.  */
-  if (DECL_DECLARED_CONVEYOR_P (callee)
-      && (in_predicate_context
+  /* side_effect_free extends this, these being rules against side
+     effects: to a side_effect_free or conveyor callee called from a
+     side_effect_free or conveyor body, and to a side_effect_free callee
+     called from a side_effect_free or conveyor predicate.  */
+  if (DECL_SIDE_EFFECT_FREE_OR_CONVEYOR_P (callee)
+      && ((in_predicate_context
+	   && (DECL_DECLARED_CONVEYOR_P (callee)
+	       || oa_predicate_side_effect_free))
 	  || (current_function_decl
-	      && DECL_DECLARED_CONVEYOR_P (current_function_decl))))
+	      && DECL_SIDE_EFFECT_FREE_OR_CONVEYOR_P (current_function_decl))))
     {
       unsigned argno = 0;
       for (tree parm = DECL_ARGUMENTS (callee); parm;
@@ -35298,6 +35356,7 @@ static void
 oa_handle_precondition_stmt (tree contract, oa_env &env)
 {
   bool conveyor_ok = oa_contract_conveyor_active_p (contract);
+  bool side_effect_free_ok = oa_contract_side_effect_free_active_p (contract);
   bool symbolic_ok = oa_contract_symbolic_active_p (contract);
   bool tracking_ok = oa_contract_fact_tracking_active_p (contract);
   /* Found and fixed 2026-08-26, Ville: "a never_proven_conveyor needs
@@ -35353,7 +35412,11 @@ oa_handle_precondition_stmt (tree contract, oa_env &env)
      applies to both conveyor functions and conveyor predicates (see
      [[project_conveyor_rules_functions_and_predicates]]).  */
   if (!oa_skip_predicate_scans)
-    oa_scan_item7_in_expr (&cond, env);
+    {
+      auto sef = make_temp_override (oa_predicate_side_effect_free,
+				     side_effect_free_ok);
+      oa_scan_item7_in_expr (&cond, env);
+    }
 
   /* D4324/P2680, Increment V: the narrow item-8 dataflow checks (div/mod
      nonzero-divisor, fixed-size-array-bound, overflow) are conveyor-scoped
@@ -35394,8 +35457,13 @@ oa_handle_precondition_stmt (tree contract, oa_env &env)
      non-conveyor precondition is constify()'s own domain), and
      deliberately NOT exempted for NEVER_PROVEN -- see that function's
      own comment on why this is unlike item 8's own exemption.  */
-  if (conveyor_ok && !oa_skip_predicate_scans)
-    oa_scan_predicate_mutation_ownership_in_expr (&cond, env);
+  if ((conveyor_ok || side_effect_free_ok) && !oa_skip_predicate_scans)
+    {
+      auto lvl = make_temp_override (oa_mutation_scan_level,
+				     conveyor_ok ? "conveyor"
+				     : "side_effect_free");
+      oa_scan_predicate_mutation_ownership_in_expr (&cond, env);
+    }
 
   auto_vec<tree> facts;
   auto_vec<tree> nz_facts;
@@ -35969,6 +36037,7 @@ static void
 oa_handle_assertion_stmt (tree stmt, oa_env &env)
 {
   bool conveyor_ok = oa_contract_conveyor_active_p (stmt);
+  bool side_effect_free_ok = oa_contract_side_effect_free_active_p (stmt);
   bool symbolic_ok = oa_contract_symbolic_active_p (stmt);
   bool tracking_ok = oa_contract_fact_tracking_active_p (stmt);
   /* Found and fixed 2026-08-26: moved up from its own, narrower use
@@ -36009,7 +36078,11 @@ oa_handle_assertion_stmt (tree stmt, oa_env &env)
      (a named-predicate conjunct's own fact getting wrongly invalidated
      by a later call in the same condition) that motivated the
      narrower scan.  */
-  oa_scan_item7_in_expr (&cond, env);
+  {
+    auto sef = make_temp_override (oa_predicate_side_effect_free,
+				   side_effect_free_ok);
+    oa_scan_item7_in_expr (&cond, env);
+  }
 
   /* D4324/P2680, Increment V: see the identical comment in
      oa_handle_precondition_stmt -- same narrow item-8 dataflow checks,
@@ -36042,8 +36115,13 @@ oa_handle_assertion_stmt (tree stmt, oa_env &env)
      own evaluation" scan, applying identically to a conveyor-flavored
      contract_assert (Ville was explicit this must be covered too, not
      just pre<>/post<>).  */
-  if (conveyor_ok)
-    oa_scan_predicate_mutation_ownership_in_expr (&cond, env);
+  if (conveyor_ok || side_effect_free_ok)
+    {
+      auto lvl = make_temp_override (oa_mutation_scan_level,
+				     conveyor_ok ? "conveyor"
+				     : "side_effect_free");
+      oa_scan_predicate_mutation_ownership_in_expr (&cond, env);
+    }
 
   auto_vec<tree> facts;
   auto_vec<tree> nz_facts;
@@ -41031,6 +41109,7 @@ oa_handle_postcondition_stmt (tree contract, oa_env &env)
 {
   contract_config_scope ccs (contract, current_function_decl);
   bool conveyor_ok = oa_contract_conveyor_active_p (contract);
+  bool side_effect_free_ok = oa_contract_side_effect_free_active_p (contract);
   bool symbolic_ok = oa_contract_symbolic_active_p (contract);
   /* Found and fixed 2026-08-26: moved up from its own, narrower use
      further down in this function (the "am I actually true" check) so
@@ -41082,7 +41161,11 @@ oa_handle_postcondition_stmt (tree contract, oa_env &env)
      its own comment for why the full scan's invalidation side effects
      are wrong for a call reached from contract condition text.  */
   if (!oa_skip_predicate_scans)
-    oa_scan_item7_in_expr (&cond, ret_env);
+    {
+      auto sef = make_temp_override (oa_predicate_side_effect_free,
+				     side_effect_free_ok);
+      oa_scan_item7_in_expr (&cond, ret_env);
+    }
 
   /* D4324/P2680, Increment V: the narrow item-8 dataflow checks, same as
      oa_handle_precondition_stmt/oa_handle_assertion_stmt above -- scanned
@@ -41127,6 +41210,16 @@ oa_handle_postcondition_stmt (tree contract, oa_env &env)
 	 this condition's own evaluation" scan, applying identically to
 	 a conveyor-flavored post<>. Deliberately outside the NEVER_PROVEN
 	 guard just above, unlike item 8's own call.  */
+      oa_scan_predicate_mutation_ownership_in_expr (&cond, scan_env);
+    }
+  /* A side_effect_free post<> gets the side-effect scan alone.  */
+  else if (side_effect_free_ok && !oa_skip_predicate_scans)
+    {
+      oa_env scan_env = env.copy ();
+      if (have_result_id)
+	scan_env.set (result_id, oa_return_seen && oa_return_all_provable);
+      auto lvl = make_temp_override (oa_mutation_scan_level,
+				     "side_effect_free");
       oa_scan_predicate_mutation_ownership_in_expr (&cond, scan_env);
     }
 
@@ -42391,7 +42484,11 @@ oa_validate_contract_predicates (tree fndecl)
 	  if (tree r = POSTCONDITION_IDENTIFIER (stmt))
 	    if (r != error_mark_node && type_uses_auto (TREE_TYPE (r)))
 	      return false;
-	if (oa_contract_conveyor_active_p (stmt, fndecl))
+	/* A side_effect_free contract's predicate is validated too, for
+	   its side effects only (the handlers' side_effect_free_ok); it
+	   is never strict.  */
+	if (oa_contract_conveyor_active_p (stmt, fndecl)
+	    || oa_contract_side_effect_free_active_p (stmt, fndecl))
 	  any_strict = true;
       }
   }
@@ -42441,7 +42538,7 @@ oa_validate_contract_predicates (tree fndecl)
       {
 	tree cond = CONTRACT_CONDITION (stmt);
 	if (!cond || cond == error_mark_node
-	    || !oa_contract_conveyor_active_p (stmt, fndecl)
+	    || !oa_contract_side_effect_free_active_p (stmt, fndecl)
 	    || get_contract_predicate_core_fn (stmt))
 	  continue;
 	/* At the condition, not at the end of the file: the core
@@ -42653,6 +42750,15 @@ bool
 oa_contract_conveyor_active_public (tree contract, tree owner_fn)
 {
   return oa_contract_conveyor_active_p (contract, owner_fn);
+}
+
+/* Thin wrapper over oa_contract_side_effect_free_active_p, for the GIMPLE
+   engine and a plugin.  */
+
+bool
+oa_contract_side_effect_free_active_public (tree contract, tree owner_fn)
+{
+  return oa_contract_side_effect_free_active_p (contract, owner_fn);
 }
 
 /* Thin wrappers over oa_contract_conveyor_strict_p/oa_contract_symbolic_

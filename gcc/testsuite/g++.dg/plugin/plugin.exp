@@ -131,7 +131,8 @@ set plugin_test_list [list \
 	  conveyor-proof-reference-trust.C \
 	  conveyor-proof-ne-uncovered.C \
 	  conveyor-proof-shifted-call.C \
-	  conveyor-proof-plugin-mode.C } \
+	  conveyor-proof-plugin-mode.C \
+	  conveyor-proof-side-effect-free.C } \
     { symbolic_proof_plugin.cc \
 	  symbolic-proof-predicate-ok.C \
 	  symbolic-proof-predicate-bad.C \
@@ -181,7 +182,8 @@ set plugin_test_list [list \
 	  gimple-relational-ok.C \
 	  gimple-relational-self-trust-ok.C \
 	  gimple-relational-postcondition-ok.C \
-	  gimple-relational-unknown.C } \
+	  gimple-relational-unknown.C \
+	  gimple-side-effect-free.C } \
 ]
 
 foreach file [find $PLUGIN_DEFAULT_REPO *.gcm] {

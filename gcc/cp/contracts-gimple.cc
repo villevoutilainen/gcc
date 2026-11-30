@@ -5526,9 +5526,25 @@ cg_check_call_reference_safety (gcall *call, function *fun,
   auto display_at = make_temp_override (cg_display_at, call);
   auto at = make_temp_override (cg_prover_at, call);
   tree callee = gimple_call_fndecl (call);
-  if (!callee || !DECL_DECLARED_CONVEYOR_P (callee)
+  if (!callee || !DECL_SIDE_EFFECT_FREE_OR_CONVEYOR_P (callee)
       || contract_inferred_obligation_waived_p (callee))
     return;
+  /* Q1 (is_object_address) is a conveyor callee's alone.  The ownership
+     rules against side effects (Q2, a predicate's writes) also apply to
+     a side_effect_free callee, called from side_effect_free or conveyor
+     code: a body, or a side_effect_free or conveyor predicate, as in the
+     AST engine.  */
+  bool callee_conveyor = DECL_DECLARED_CONVEYOR_P (callee);
+  if (!callee_conveyor)
+    {
+      tree owner;
+      tree contract = predicate_core_function_contract (fun->decl, &owner);
+      if (!(DECL_SIDE_EFFECT_FREE_OR_CONVEYOR_P (fun->decl)
+	    || (contract
+		&& oa_contract_side_effect_free_active_public (contract,
+							       owner))))
+	return;
+    }
 
   unsigned argno = 0;
   for (tree parm = DECL_ARGUMENTS (callee); parm;
@@ -5586,9 +5602,10 @@ cg_check_call_reference_safety (gcall *call, function *fun,
 		substituted = gimple_call_arg (call, argno);
 	      hash_set<tree> in_progress;
 	      oa_unprovable_reason reason = OA_UNPROVABLE_NONE;
-	      if (!cg_provable_object_address_p (substituted, established,
-						  /*require_conveyor=*/true,
-						  in_progress, &reason))
+	      if (callee_conveyor
+		  && !cg_provable_object_address_p (substituted, established,
+						     /*require_conveyor=*/true,
+						     in_progress, &reason))
 		{
 		  conveyor_error_at (gimple_location (call),
 				     "cannot prove %<is_object_address%> for "
@@ -5676,9 +5693,10 @@ cg_check_call_reference_safety (gcall *call, function *fun,
 	substituted = gimple_call_arg (call, argno);
       hash_set<tree> in_progress;
       oa_unprovable_reason reason = OA_UNPROVABLE_NONE;
-      if (!cg_provable_object_address_p (substituted, established,
-					  /*require_conveyor=*/true, in_progress,
-					  &reason))
+      if (callee_conveyor
+	  && !cg_provable_object_address_p (substituted, established,
+					     /*require_conveyor=*/true,
+					     in_progress, &reason))
 	{
 	  conveyor_error_at (gimple_location (call),
 			     "cannot prove %<is_object_address%> for %qE, "
@@ -5695,7 +5713,7 @@ cg_check_call_reference_safety (gcall *call, function *fun,
 	 (oa_handle_call_precondition_obligation): an ordinary caller's
 	 aliasing is ordinary.  */
       bool q2_applies
-	= (DECL_DECLARED_CONVEYOR_P (fun->decl)
+	= (DECL_SIDE_EFFECT_FREE_OR_CONVEYOR_P (fun->decl)
 	   || CONTRACT_HELPER (fun->decl) == ldf_contract_predicate_helper);
       if (!is_const_ref && q2_applies)
 	{
@@ -21499,8 +21517,12 @@ cg_check_predicate_mutation (function *fun)
   tree owner;
   tree contract = predicate_core_function_contract (fun->decl, &owner);
   if (!contract || !flag_contract_conveyor_proofs_gimple
-      || !oa_contract_conveyor_active_public (contract, owner))
+      || !oa_contract_side_effect_free_active_public (contract, owner))
     return;
+  /* For the diagnostics: a side_effect_free predicate gets this check
+     alone.  */
+  const char *level = (oa_contract_conveyor_active_public (contract, owner)
+		       ? "conveyor" : "side_effect_free");
 
   basic_block bb;
   FOR_EACH_BB_FN (bb, fun)
@@ -21534,7 +21556,7 @@ cg_check_predicate_mutation (function *fun)
 	  continue;
 
 	/* 'x += 1', '++x': the stored value is the same location +/- 1.  */
-	const char *what = G_("assignment to %qE not permitted in a conveyor "
+	const char *what = G_("assignment to %qE not permitted in a %s "
 			      "predicate or assert condition");
 	gimple *shift = NULL;
 	if (TREE_CODE (lhs) == SSA_NAME)
@@ -21568,9 +21590,9 @@ cg_check_predicate_mutation (function *fun)
 		    bool up = ((gimple_assign_rhs_code (def) == PLUS_EXPR)
 			       == integer_onep (gimple_assign_rhs2 (def)));
 		    what = up
-		      ? G_("increment of %qE not permitted in a conveyor "
+		      ? G_("increment of %qE not permitted in a %s "
 			   "predicate or assert condition")
-		      : G_("decrement of %qE not permitted in a conveyor "
+		      : G_("decrement of %qE not permitted in a %s "
 			   "predicate or assert condition");
 		  }
 	      }
@@ -21578,7 +21600,7 @@ cg_check_predicate_mutation (function *fun)
 	auto_diagnostic_group d;
 	conveyor_error_at (gimple_location (stmt), what,
 			   TREE_CODE (lhs) == SSA_NAME ? SSA_NAME_VAR (lhs)
-			   : cg_display_store_target (lhs));
+			   : cg_display_store_target (lhs), level);
 	inform (gimple_location (stmt), "%s",
 		_(oa_unprovable_reason_text (OA_UNPROVABLE_PREDICATE_CONTEXT)));
       }
