@@ -1186,6 +1186,13 @@ extern bool conveyor_rule_error_at (location_t, const char *, ...)
   ATTRIBUTE_GCC_DIAG (2,3);
 extern bool conveyor_rule_rejected_p (tree);
 
+/* Diagnose the contract checks that are part of the code of conveyor
+   function FN but aren't conveyor checks: its definition-side
+   preconditions and postconditions, and ASSERTION, a contract_assert in
+   its body.  */
+extern void conveyor_check_definition_contracts (tree fn);
+extern void conveyor_check_body_assertion (tree assertion, tree fn);
+
 /* Set while the rest of a construct already diagnosed as violating the
    conveyor rules is built; see conveyor_violation_scope.  */
 extern bool suppress_conveyor_restrictions_after_violation_p;

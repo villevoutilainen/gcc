@@ -1219,6 +1219,10 @@ check_conveyor_function_body_r (tree *tp, int *, void *)
 
   switch (TREE_CODE (t))
     {
+    case ASSERTION_STMT:
+      conveyor_check_body_assertion (t, current_function_decl);
+      break;
+
     case RETURN_EXPR:
       if (tree v = TREE_OPERAND (t, 0))
 	{
@@ -1380,6 +1384,8 @@ check_conveyor_function_body (tree fun)
   tree body = DECL_SAVED_TREE (fun);
   if (body == NULL_TREE || body == error_mark_node)
     return;
+
+  conveyor_check_definition_contracts (fun);
 
   hash_set<tree> pset;
   hash_set<tree> returned_casts;

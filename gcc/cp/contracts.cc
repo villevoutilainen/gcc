@@ -756,6 +756,103 @@ has_active_postconditions (tree fndecl, contract_check_side side)
   return has_active_contract_condition (fndecl, POSTCONDITION_STMT, side);
 }
 
+/* D4324: a contract check that becomes part of a conveyor function's
+   code -- a contract_assert in its body, one of its own preconditions or
+   postconditions checked on the definition side, or a caller-side check
+   of a callee's contract made from a conveyor function or predicate --
+   must be a conveyor check: its control object must be conveyor for
+   that use, SIDE.  Whether it is ignored makes no difference; the code
+   would be a hole in the conveyor promise whenever it isn't, and whether
+   a program is well-formed doesn't depend on that.  A caller-side check
+   in an ordinary caller can be anything.  */
+
+static bool
+conveyor_contract_check_ok_p (tree contract, contract_check_side side,
+			      tree fn)
+{
+  contract_config_scope ccs (contract, fn, -2, side);
+  tree ctrl = CONTRACT_CONTROL_OBJECT (contract);
+  if (ctrl == error_mark_node)
+    return true;
+  return ctrl && contract_control_conveyor_like (ctrl, side, fn);
+}
+
+/* Diagnose CONTRACT, a check on SIDE that is part of the code of a
+   conveyor function or predicate, unless it is a conveyor check.  FN is
+   the function CONTRACT belongs to.  */
+
+static void
+conveyor_check_contract_check (tree contract, contract_check_side side,
+			       tree fn)
+{
+  if (conveyor_contract_check_ok_p (contract, side, fn))
+    return;
+  if (conveyor_auto_probing_p ())
+    {
+      note_conveyor_auto_violation ();
+      return;
+    }
+  location_t loc = EXPR_LOC_OR_LOC (contract, input_location);
+  bool reported;
+  if (TREE_CODE (contract) == ASSERTION_STMT)
+    reported = conveyor_rule_error_at (loc, "%<contract_assert%> in "
+				       "conveyor function %qD does not have "
+				       "a conveyor control object", fn);
+  else if (side == ccs_definition)
+    reported = conveyor_rule_error_at (loc, POSTCONDITION_P (contract)
+				       ? G_("postcondition of conveyor "
+					    "function %qD is checked in its "
+					    "definition but does not have a "
+					    "conveyor control object")
+				       : G_("precondition of conveyor "
+					    "function %qD is checked in its "
+					    "definition but does not have a "
+					    "conveyor control object"), fn);
+  else
+    {
+      reported = conveyor_rule_error_at (input_location,
+					 POSTCONDITION_P (contract)
+					 ? G_("postcondition of %qD is "
+					      "checked by its caller, a "
+					      "conveyor function or predicate, "
+					      "but does not have a conveyor "
+					      "control object")
+					 : G_("precondition of %qD is "
+					      "checked by its caller, a "
+					      "conveyor function or predicate, "
+					      "but does not have a conveyor "
+					      "control object"), fn);
+      if (reported)
+	inform (loc, "declared here");
+    }
+  if (reported)
+    inform (loc, "a contract check that is part of the code of a conveyor "
+	    "function or predicate must be a conveyor check, whether or "
+	    "not it is ignored");
+}
+
+/* See contracts.h.  */
+
+void
+conveyor_check_definition_contracts (tree fn)
+{
+  if (!flag_contracts)
+    return;
+  for (tree contract : fn_contracts (fn))
+    if (!CONTRACT_CONDITION_DEFERRED_P (contract)
+	&& contract_runs_on_side (contract, ccs_definition, fn))
+      conveyor_check_contract_check (contract, ccs_definition, fn);
+}
+
+/* See contracts.h.  */
+
+void
+conveyor_check_body_assertion (tree assertion, tree fn)
+{
+  if (flag_contracts)
+    conveyor_check_contract_check (assertion, ccs_not_applicable, fn);
+}
+
 /* Return true if any contract in CONTRACTS is not yet parsed.  */
 
 bool
@@ -3934,6 +4031,14 @@ maybe_contract_wrap_call (tree fndecl, tree call)
     = (DECL_VIRTUAL_P (fndecl) ? NULL_TREE
        : contract_config_caller_mask_for (current_function_decl,
 					  cp_expr_loc_or_input_loc (call)));
+
+  /* A check made by a conveyor caller is part of its code, so it must be
+     a conveyor check, ignored or not (conveyor_check_contract_check).  */
+  if (conveyor_restrictions_active_p ())
+    for (tree contract : fn_contracts (fndecl))
+      if (!CONTRACT_CONDITION_DEFERRED_P (contract)
+	  && contract_runs_on_side (contract, ccs_wrapper, fndecl))
+	conveyor_check_contract_check (contract, ccs_wrapper, fndecl);
 
   bool do_pre = has_active_preconditions (fndecl, ccs_wrapper);
   bool do_post = has_active_postconditions (fndecl, ccs_wrapper);
