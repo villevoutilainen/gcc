@@ -3054,6 +3054,7 @@ private:
   /* Stream tree_core, lang_decl_specific and lang_type_specific
      bits.  */
   bool core_vals (tree);
+  void read_object_contract_specifiers (tree);
   bool lang_type_bools (tree, bits_in&);
   bool lang_type_vals (tree);
   bool lang_decl_bools (tree, bits_in&);
@@ -3081,7 +3082,7 @@ private:
   tree tpl_parms (unsigned &tpl_levels);
   bool tpl_parms_fini (tree decl, unsigned tpl_levels);
   bool tpl_header (tree decl, unsigned *tpl_levels);
-  int fn_parms_init (tree);
+  int fn_parms_init (tree, unsigned * = nullptr);
   void fn_parms_fini (int tag, tree fn, tree existing, bool has_defn);
   unsigned add_indirect_tpl_parms (tree);
 public:
@@ -3192,6 +3193,13 @@ private:
   bool walking_bit_field_unit;  /* Whether we're walking the underlying
 				   storage for a bit field.  There's no other
 				   great way to detect this.  */
+  bool writing_contract_parms; /* Whether we're writing contracts whose
+				   uncontexted parameters are written by
+				   value: those of a function pointer
+				   variable or member (P4426), naming the
+				   declarator's parameters, and the pending
+				   copies of inherited contracts, naming
+				   their synthesized result placeholder.  */
 #if CHECKING_P
   int importedness;		/* Checker that imports not occurring
 				   inappropriately.  +ve imports ok,
@@ -3258,6 +3266,7 @@ public:
 private:
   void core_bools (tree, bits_out&);
   void core_vals (tree);
+  void write_object_contract_specifiers (tree);
   void lang_type_bools (tree, bits_out&);
   void lang_type_vals (tree);
   void lang_decl_bools (tree, bits_out&);
@@ -3358,7 +3367,8 @@ trees_out::trees_out (allocator *mem, module_state *state, depset::hash &deps,
 		      unsigned section)
   :parent (mem), state (state), tree_map (500),
    dep_hash (&deps), ref_num (0), section (section),
-   writing_local_entities (false), walking_bit_field_unit (false)
+   writing_local_entities (false), walking_bit_field_unit (false),
+   writing_contract_parms (false)
 {
 #if CHECKING_P
   importedness = 0;
@@ -6159,6 +6169,19 @@ trees_out::lang_decl_bools (tree t, bits_out& bits)
       WB (lang->u.fn.implicit_constexpr);
       WB (lang->u.fn.escalated_p);
       WB (lang->u.fn.xobj_func);
+      /* Contracts (P2900, D4324, P4423, P4425): an importer needs to know
+	 what the declaration is, and what its own translation unit already
+	 did to it (implicit preconditions synthesized), as the declaring
+	 translation unit did.  */
+      WB (lang->u.fn.contract_wrapper);
+      WB ((lang->u.fn.contract_helper >> 0) & 1);
+      WB ((lang->u.fn.contract_helper >> 1) & 1);
+      WB (lang->u.fn.conveyor_p);
+      WB (lang->u.fn.symbolic_p);
+      WB (lang->u.fn.conveyor_auto_p);
+      WB (lang->u.fn.conveyor_auto_resolved_p);
+      WB (lang->u.fn.might_need_oa_scan_p);
+      WB (lang->u.fn.oa_refsafety_synthesized_p);
       goto lds_min;
 
     case lds_decomp:  /* lang_decl_decomp.  */
@@ -6239,6 +6262,18 @@ trees_in::lang_decl_bools (tree t, bits_in& bits)
       RB (lang->u.fn.implicit_constexpr);
       RB (lang->u.fn.escalated_p);
       RB (lang->u.fn.xobj_func);
+      RB (lang->u.fn.contract_wrapper);
+      {
+	unsigned v = bits.b () << 0;
+	v |= bits.b () << 1;
+	lang->u.fn.contract_helper = (lang_contract_helper) v;
+      }
+      RB (lang->u.fn.conveyor_p);
+      RB (lang->u.fn.symbolic_p);
+      RB (lang->u.fn.conveyor_auto_p);
+      RB (lang->u.fn.conveyor_auto_resolved_p);
+      RB (lang->u.fn.might_need_oa_scan_p);
+      RB (lang->u.fn.oa_refsafety_synthesized_p);
       goto lds_min;
 
     case lds_decomp:  /* lang_decl_decomp.  */
@@ -6662,6 +6697,9 @@ trees_out::core_vals (tree t)
 
       /* Decls.  */
     case VAR_DECL:
+      /* Contracts on a function pointer variable (P4426), kept beside a
+	 function's (fn_parms_init) in the contract specifier table.  */
+      write_object_contract_specifiers (t);
       if (DECL_CONTEXT (t)
 	  && TREE_CODE (DECL_CONTEXT (t)) != FUNCTION_DECL)
 	{
@@ -6683,6 +6721,12 @@ trees_out::core_vals (tree t)
       break;
 
     case FIELD_DECL:
+      /* Contracts on a function pointer member (P4426).  */
+      write_object_contract_specifiers (t);
+      /* Whether its default member initializer violates the conveyor
+	 rules (P4423): found when it was built, in this TU.  */
+      if (streaming_p ())
+	u (flag_contracts && conveyor_nsdmi_violates_p (t));
       WT (t->field_decl.offset);
       WT (t->field_decl.bit_field_type);
       {
@@ -7055,6 +7099,44 @@ trees_out::core_vals (tree t)
 // time.  The trees_in::unused can be incremented to inhibit this,
 // which is at least needed for vtables.
 
+/* Write the contract specifiers of the variable or field T (P4426):
+   the specifiers, then for each, the declarator parameters its condition
+   names (get_contract_positional_parms), which an importer needs to map
+   them onto a check function's own.  Those parameters have no context,
+   so they are written by value.  */
+
+void
+trees_out::write_object_contract_specifiers (tree t)
+{
+  tree contracts = flag_contracts ? get_fn_contract_specifiers (t) : NULL_TREE;
+  auto ovr = make_temp_override (writing_contract_parms, true);
+  tree_node (contracts);
+  if (contracts)
+    for (tree contract : tree_vec_range (contracts))
+      tree_node (get_contract_positional_parms (contract));
+}
+
+/* Read the contract specifiers of the variable or field T (P4426), as
+   trees_out::write_object_contract_specifiers wrote them, and record them
+   unless T already has some (a duplicate of a declaration seen
+   before).  */
+
+void
+trees_in::read_object_contract_specifiers (tree t)
+{
+  tree contracts = tree_node ();
+  if (!contracts)
+    return;
+  for (tree contract : tree_vec_range (contracts))
+    {
+      tree parms = tree_node ();
+      if (parms && !get_contract_positional_parms (contract))
+	set_contract_positional_parms (contract, parms);
+    }
+  if (!get_fn_contract_specifiers (t))
+    set_imported_fn_contract_specifiers (t, contracts);
+}
+
 bool
 trees_in::core_vals (tree t)
 {
@@ -7244,6 +7326,7 @@ trees_in::core_vals (tree t)
 
       /* Decls.  */
     case VAR_DECL:
+      read_object_contract_specifiers (t);
       if (DECL_CONTEXT (t)
 	  && TREE_CODE (DECL_CONTEXT (t)) != FUNCTION_DECL)
 	{
@@ -7274,6 +7357,9 @@ trees_in::core_vals (tree t)
       break;
 
     case FIELD_DECL:
+      read_object_contract_specifiers (t);
+      if (u ())
+	conveyor_note_imported_nsdmi_violation (t);
       RT (t->field_decl.offset);
       RT (t->field_decl.bit_field_type);
       RT (t->field_decl.qualifier);
@@ -8841,8 +8927,9 @@ trees_in::decl_value ()
   if (decl != inner)
     if (!tpl_header (decl, &tpl_levels))
       goto bail;
+  unsigned defarg_violations = 0;
   if (TREE_CODE (inner) == FUNCTION_DECL)
-    parm_tag = fn_parms_init (inner);
+    parm_tag = fn_parms_init (inner, &defarg_violations);
 
   tree existing = key_mergeable (tag, mk, decl, inner, type, container,
 				 is_attached, temploid_friend);
@@ -8901,6 +8988,22 @@ trees_in::decl_value ()
   if (type && (!tree_node_vals (type)
 	       || (stub_decl && !tree_node_vals (stub_decl))))
     goto bail;
+
+  /* Now that its type is known: the default arguments that violate the
+     conveyor rules (P4423), as fn_parms_init read them.  */
+  if (defarg_violations)
+    {
+      unsigned i = 0;
+      tree fn = existing_inner ? existing_inner : inner;
+      for (tree a = TYPE_ARG_TYPES (TREE_TYPE (fn)); a && i < 32;
+	   a = TREE_CHAIN (a))
+	if (TREE_PURPOSE (a))
+	  {
+	    if (defarg_violations & (1u << i))
+	      conveyor_note_imported_default_arg_violation (TREE_PURPOSE (a));
+	    i++;
+	  }
+    }
 
   spec_entry spec;
   unsigned spec_flags = 0;
@@ -10393,9 +10496,13 @@ trees_out::tree_node (tree t)
 
 	    case PARM_DECL:
 	      /* REQUIRES_EXPRs have a chain of uncontexted PARM_DECLS,
-		 and an implicit this parm in an NSDMI has no context.  */
+		 and an implicit this parm in an NSDMI has no context;
+		 nor do the declarator parameters a function pointer's
+		 contracts name (P4426), nor an inherited postcondition's
+		 synthesized result placeholder.  */
 	      gcc_checking_assert (CONSTRAINT_VAR_P (t)
-				   || DECL_NAME (t) == this_identifier);
+				   || DECL_NAME (t) == this_identifier
+				   || writing_contract_parms);
 	      break;
 
 	    case TYPE_DECL:
@@ -11396,7 +11503,32 @@ trees_out::fn_parms_init (tree fn)
   /* Write the contract specifiers, if any: importers need them for their
      own checks of calls (caller-side checks) and for instantiating a
      template's.  (Walking them also completes the dependency graph.)  */
-  tree_node (flag_contracts ? get_fn_contract_specifiers (fn) : NULL_TREE);
+  {
+    tree specs = flag_contracts ? get_fn_contract_specifiers (fn) : NULL_TREE;
+    bool inherited;
+    tree written = contract_specifiers_for_module (specs, &inherited);
+    /* Inherited contracts name their uncontexted, synthesized result
+       placeholder.  */
+    auto ovr = make_temp_override (writing_contract_parms,
+				   writing_contract_parms || inherited);
+    tree_node (written);
+  }
+
+  /* For each default argument, whether it violates the conveyor rules
+     (P4423), as found when it was built, in this TU: an importer's
+     conveyor callers evaluate it.  */
+  if (streaming_p ())
+    {
+      unsigned n = 0;
+      for (tree a = TYPE_ARG_TYPES (TREE_TYPE (fn)); a; a = TREE_CHAIN (a))
+	if (TREE_PURPOSE (a))
+	  n++;
+      u (n);
+      for (tree a = TYPE_ARG_TYPES (TREE_TYPE (fn)); a; a = TREE_CHAIN (a))
+	if (TREE_PURPOSE (a))
+	  u (flag_contracts
+	     && conveyor_default_arg_violates_p (TREE_PURPOSE (a)));
+    }
 
   /* Write a reference to contracts pre/post functions, if any, to avoid
      regenerating them in importers.  */
@@ -11407,7 +11539,7 @@ trees_out::fn_parms_init (tree fn)
 /* Build skeleton parm nodes, read their flags, type & parm indices.  */
 
 int
-trees_in::fn_parms_init (tree fn)
+trees_in::fn_parms_init (tree fn, unsigned *defarg_violations)
 {
   int base_tag = ~(int)back_refs.length ();
 
@@ -11451,6 +11583,18 @@ trees_in::fn_parms_init (tree fn)
 
   /* The contract specifiers, if any.  */
   tree contracts = tree_node ();
+
+  /* Which default arguments violate the conveyor rules: FN's type isn't
+     read yet, so the caller applies them (apply_default_arg_violations),
+     the first 32.  */
+  {
+    unsigned n = u (), mask = 0;
+    for (unsigned i = 0; i < n; i++)
+      if (u () && i < 32)
+	mask |= 1u << i;
+    if (defarg_violations)
+      *defarg_violations = mask;
+  }
   if (contracts && !get_fn_contract_specifiers (fn))
     set_imported_fn_contract_specifiers (fn, contracts);
 

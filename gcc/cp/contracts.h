@@ -1335,6 +1335,10 @@ public:
 
 extern void conveyor_finish_nsdmi_probe (tree, const conveyor_spliced_probe &);
 extern bool conveyor_nsdmi_violates_p (tree);
+extern void conveyor_note_imported_nsdmi_violation (tree);
+extern tree contract_specifiers_for_module (tree, bool *);
+extern bool conveyor_default_arg_violates_p (tree);
+extern void conveyor_note_imported_default_arg_violation (tree);
 extern void conveyor_note_deduced_defaulted (tree);
 extern void conveyor_check_nsdmi_use (tree);
 extern void conveyor_check_unsequenced (tree);

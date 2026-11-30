@@ -1358,6 +1358,19 @@ conveyor_nsdmi_violates_p (tree field)
 	  && conveyor_nsdmi_violating_uids->contains (field));
 }
 
+/* FIELD, read from a module, has a default member initializer that
+   violates the conveyor rules (conveyor_finish_nsdmi_probe found so in
+   the module's TU, whose conclusions about the constructors arrive with
+   them).  */
+
+void
+conveyor_note_imported_nsdmi_violation (tree field)
+{
+  if (!conveyor_nsdmi_violating_uids)
+    conveyor_nsdmi_violating_uids = hash_set<tree>::create_ggc (8);
+  conveyor_nsdmi_violating_uids->add (field);
+}
+
 /* Something built under a conveyor_spliced_probe that violates the
    conveyor rules is used here: in a conveyor function, report it with
    GMSGID about ARG1 and ARG2 (or, in conveyor(auto) deduction, record
@@ -1863,6 +1876,27 @@ conveyor_note_default_arg_probe (tree arg, const conveyor_spliced_probe &probe)
 {
   if (!probe.violated () || !arg || arg == error_mark_node)
     return;
+  if (!conveyor_violating_default_args)
+    conveyor_violating_default_args = hash_set<tree>::create_ggc (8);
+  conveyor_violating_default_args->add (arg);
+}
+
+/* True if the default argument ARG, as built, violates the conveyor rules
+   (conveyor_note_default_arg_probe).  */
+
+bool
+conveyor_default_arg_violates_p (tree arg)
+{
+  return (conveyor_violating_default_args
+	  && conveyor_violating_default_args->contains (arg));
+}
+
+/* The default argument ARG, read from a module, violates the conveyor
+   rules: the module's TU found so.  */
+
+void
+conveyor_note_imported_default_arg_violation (tree arg)
+{
   if (!conveyor_violating_default_args)
     conveyor_violating_default_args = hash_set<tree>::create_ggc (8);
   conveyor_violating_default_args->add (arg);
@@ -4747,8 +4781,11 @@ build_object_contract_check_function (tree objdecl, bool is_post)
      not prepared to cope with.  Fall back to the global namespace in
      that case.  */
   tree objdecl_context = DECL_CONTEXT (objdecl);
-  if (objdecl_context && TREE_CODE (objdecl_context) == FUNCTION_DECL)
-    objdecl_context = NULL_TREE;
+  if (!objdecl_context || TREE_CODE (objdecl_context) == FUNCTION_DECL)
+    /* The enclosing namespace, not none: a module streams CHECK_FN's
+       declaration when an inline function's body calls it, and needs a
+       context for it (contract_note_imported_decl).  */
+    objdecl_context = decl_namespace_context (objdecl);
   DECL_CONTEXT (check_fn) = objdecl_context;
   DECL_ARTIFICIAL (check_fn) = true;
   DECL_SOURCE_LOCATION (check_fn) = loc;
@@ -4770,10 +4807,23 @@ build_object_contract_check_function (tree objdecl, bool is_post)
 
   {
     static unsigned counter;
-    char namebuf[32];
-    snprintf (namebuf, sizeof namebuf, "__contract_%s_check_%u",
-	      is_post ? "post" : "pre", counter++);
-    DECL_NAME (check_fn) = get_identifier (namebuf);
+    /* In a TU that produces a module interface, the module's name too:
+       a module streams CHECK_FN's declaration when an inline function's
+       body calls it, and an importer of two modules must not merge one
+       module's check function with the other's, which the bare counter
+       would name the same (contract_note_imported_decl).  The module's
+       name is unique in the program, and deterministic.  */
+    const char *module = module_has_cmi_p () ? module_name (0, true) : NULL;
+    char *name = xasprintf ("__contract_%s_check_%u%s%s",
+			    is_post ? "post" : "pre", counter++,
+			    module ? "_" : "", module ? module : "");
+    /* It ends up in the symbol: keep it to identifier characters, as a
+       header unit's path or a partition's colon wouldn't be.  */
+    for (char *c = name; *c; ++c)
+      if (!ISALNUM (*c) && *c != '_')
+	*c = '_';
+    DECL_NAME (check_fn) = get_identifier (name);
+    free (name);
   }
 
   tree remapped_specs = make_tree_vec (specs.length ());
@@ -7081,6 +7131,13 @@ emit_has_violation_exception_wrapper (tree fn, tree terminate_wrapper)
    their declarations.  */
 static GTY(()) vec<tree, va_gc> *imported_contract_wrappers;
 
+/* The object contract check functions (build_object_contract_check_
+   function) that bodies imported from modules call: like the wrappers
+   above, they have internal linkage, a module interface streams only
+   their declarations (with their parameters and contracts), and each
+   TU defines its own copies.  */
+static GTY(()) vec<tree, va_gc> *imported_object_check_fns;
+
 /* DECL was read from a module: note it if it is one of the per-TU
    contract wrappers, to define it at the end of this TU.  */
 
@@ -7094,6 +7151,54 @@ contract_note_imported_decl (tree decl)
       || id_equal (DECL_NAME (decl), "__tu_has_violation_exception")
       || id_equal (DECL_NAME (decl), "__tu_terminate_wrapper"))
     vec_safe_push (imported_contract_wrappers, decl);
+  else if (startswith (IDENTIFIER_POINTER (DECL_NAME (decl)),
+		       "__contract_pre_check_")
+	   || startswith (IDENTIFIER_POINTER (DECL_NAME (decl)),
+			  "__contract_post_check_"))
+    vec_safe_push (imported_object_check_fns, decl);
+}
+
+/* Define this TU's copies of the object contract check functions that
+   bodies imported from modules call, as build_object_contract_check_
+   function defines them: an empty body (returning the result parameter,
+   for a postcondition check of a function returning a value), whose
+   definition-side contract checks are the imported contracts'.  */
+
+static void
+define_imported_object_check_fns ()
+{
+  for (unsigned i = 0; i < vec_safe_length (imported_object_check_fns); ++i)
+    {
+      tree fn = (*imported_object_check_fns)[i];
+      /* Defined already: the same declaration imported twice.  */
+      if (DECL_SAVED_TREE (fn) || DECL_STRUCT_FUNCTION (fn))
+	continue;
+      /* Its own symbol: this TU's check functions, and those of other
+	 modules, are numbered from zero each.  */
+      char *nn = xasprintf ("%s.imported.%u",
+			    IDENTIFIER_POINTER (DECL_ASSEMBLER_NAME (fn)), i);
+      SET_DECL_ASSEMBLER_NAME (fn, get_identifier (nn));
+      free (nn);
+      bool is_post = startswith (IDENTIFIER_POINTER (DECL_NAME (fn)),
+				 "__contract_post_check_");
+      tree result_parm = NULL_TREE;
+      if (is_post && !VOID_TYPE_P (TREE_TYPE (TREE_TYPE (fn))))
+	for (tree p = DECL_ARGUMENTS (fn); p; p = DECL_CHAIN (p))
+	  result_parm = p;
+      DECL_RESULT (fn) = NULL_TREE;
+      DECL_INITIAL (fn) = NULL_TREE;
+      DECL_EXTERNAL (fn) = false;
+      push_to_top_level ();
+      start_preparsed_function (fn, /*attributes*/NULL_TREE,
+				SF_DEFAULT | SF_PRE_PARSED);
+      tree body = begin_function_body ();
+      tree compound_stmt = begin_compound_stmt (BCS_FN_BODY);
+      finish_return_stmt (result_parm);
+      finish_compound_stmt (compound_stmt);
+      finish_function_body (body);
+      contract_helper_expand_or_defer_fn (finish_function (/*inline_p=*/false));
+      pop_from_top_level ();
+    }
 }
 
 /* If we have emitted any contracts in this TU that will call a violation
@@ -7103,6 +7208,10 @@ contract_note_imported_decl (tree decl)
 void
 maybe_emit_violation_handler_wrappers ()
 {
+  /* First the imported object contract check functions: defining them
+     may need the wrappers below.  */
+  define_imported_object_check_fns ();
+
   /* We might need the terminate wrapper, even if we do not use the violation
      handler wrappers.  */
   if (tu_terminate_wrapper && flag_contracts_conservative_ipa)
@@ -11701,7 +11810,12 @@ build_predicate_core_function_1 (tree contract, tree orig)
   }
   if (has_result)
     {
-      insert_decl_map (&id, DECL_RESULT (orig), result_parm);
+      /* ORIG may have no result decl yet: a function read from a module
+	 whose definition isn't loaded, such as a base's virtual function
+	 an override inherits a postcondition from.  Its condition then
+	 still names the placeholder, mapped below.  */
+      if (DECL_RESULT (orig))
+	insert_decl_map (&id, DECL_RESULT (orig), result_parm);
       /* CONTRACT's condition may not have had its postcondition
 	 placeholder substituted with DECL_RESULT (orig) yet: that
 	 substitution (remap_retval) is part of ORIG's own
@@ -11948,9 +12062,85 @@ contract_inherited_pending_p (tree contract, tree *basefn, tree *base_contract)
       || CONTRACT_CONDITION (contract) != boolean_true_node)
     return false;
   tree pending = TREE_VALUE (CONTRACT_STD_SOURCE_LOC (contract));
+  /* Read from a module (contract_specifiers_for_module), it names the base
+     contract by its index among the base function's: find it there, once.  */
+  if (TREE_CODE (TREE_VALUE (pending)) == INTEGER_CST)
+    {
+      tree specs = get_fn_contract_specifiers (TREE_PURPOSE (pending));
+      unsigned HOST_WIDE_INT ix = tree_to_uhwi (TREE_VALUE (pending));
+      gcc_assert (specs && ix < (unsigned) TREE_VEC_LENGTH (specs));
+      TREE_VALUE (pending) = TREE_VEC_ELT (specs, ix);
+    }
   *basefn = TREE_PURPOSE (pending);
   *base_contract = TREE_VALUE (pending);
   return true;
+}
+
+/* For each inherited contract a module writes in resolved form, the
+   copy it writes instead (contract_specifiers_for_module).  */
+static GTY(()) hash_map<tree, tree> *contract_pending_copies;
+
+/* CONTRACTS, a function's contract specifiers, as a module should write
+   them: an inherited contract whose condition has been resolved into a
+   call of the base's predicate function (resolve_inherited_contract) is
+   written pending again, with its placeholder condition, for the
+   importer to resolve against its own predicate function -- that
+   function is per TU, synthesized, and not something a module can
+   refer to.  The copies are cached, so that the module writer's walks
+   all see the same trees.  Set *INHERITED if any contract is inherited:
+   the module writes its synthesized result placeholder by value.  */
+
+tree
+contract_specifiers_for_module (tree contracts, bool *inherited)
+{
+  *inherited = false;
+  if (!contracts)
+    return contracts;
+  bool any = false;
+  for (tree contract : tree_vec_range (contracts))
+    if (contract_is_inherited_p (contract))
+      {
+	*inherited = true;
+	if (CONTRACT_CONDITION (contract) != boolean_true_node)
+	  any = true;
+      }
+  if (!any)
+    return contracts;
+  hash_map_maybe_create<hm_ggc> (contract_pending_copies);
+  if (tree *cached = contract_pending_copies->get (contracts))
+    return *cached;
+  tree copy = make_tree_vec (TREE_VEC_LENGTH (contracts));
+  for (int i = 0; i < TREE_VEC_LENGTH (contracts); ++i)
+    {
+      tree contract = TREE_VEC_ELT (contracts, i);
+      if (contract_is_inherited_p (contract)
+	  && CONTRACT_CONDITION (contract) != boolean_true_node)
+	{
+	  /* Its bookkeeping names the base contract by its index among the
+	     base function's, which the importer has too (contract_inherited_
+	     pending_p): the base contract's tree is the base function's,
+	     not this function's to write.  */
+	  tree marker = CONTRACT_STD_SOURCE_LOC (contract);
+	  tree pending = TREE_VALUE (marker);
+	  tree basefn = TREE_PURPOSE (pending);
+	  tree base_specs = get_fn_contract_specifiers (basefn);
+	  int ix = 0;
+	  while (ix < TREE_VEC_LENGTH (base_specs)
+		 && TREE_VEC_ELT (base_specs, ix) != TREE_VALUE (pending))
+	    ++ix;
+	  gcc_assert (ix < TREE_VEC_LENGTH (base_specs));
+	  contract = copy_node (contract);
+	  CONTRACT_CONDITION (contract) = boolean_true_node;
+	  CONTRACT_STD_SOURCE_LOC (contract)
+	    = tree_cons (TREE_PURPOSE (marker),
+			 tree_cons (basefn, build_int_cst (integer_type_node, ix),
+				    NULL_TREE),
+			 NULL_TREE);
+	}
+      TREE_VEC_ELT (copy, i) = contract;
+    }
+  contract_pending_copies->put (contracts, copy);
+  return copy;
 }
 
 /* RESULT, the result of an override, as BASE_FN's postconditions see it:
@@ -48216,6 +48406,7 @@ contracts_post_pch_load ()
   pch_rehash (oa_resolved_functions);
   pch_rehash (conveyor_nsdmi_violating_uids);
   pch_rehash (conveyor_deduced_defaulted_uids);
+  pch_rehash (contract_pending_copies);
   pt_contracts_post_pch_load ();
   profiles_post_pch_load ();
 }
