@@ -11996,6 +11996,33 @@ contract_only_has_inherited_p (tree overrider)
   return hash_map_safe_get (contract_inherited_from, overrider) != NULL;
 }
 
+/* True if CONTRACT is one of the implicit preconditions synthesized for
+   a conveyor function's reference parameters and 'this'.  */
+
+static bool
+contract_synthesized_implicit_p (tree contract)
+{
+  return (oa_synthesized_implicit_contracts
+	  && oa_synthesized_implicit_contracts->contains (contract));
+}
+
+/* True if OVERRIDER has no user-written contracts of its own: all it has
+   are inherited ones, or the implicit preconditions synthesized for a
+   conveyor function, which aren't written by the user and so don't stop
+   it from inheriting.  */
+
+static bool
+contract_none_of_its_own_p (tree overrider)
+{
+  if (!DECL_HAS_CONTRACTS_P (overrider)
+      || contract_only_has_inherited_p (overrider))
+    return true;
+  for (tree contract : fn_contracts (overrider))
+    if (!contract_synthesized_implicit_p (contract))
+      return false;
+  return true;
+}
+
 /* For each contract on BASEFN whose TREE_CODE is CODE (PRECONDITION_STMT
    or POSTCONDITION_STMT), require every one of their control objects to
    agree on inherited(info) for both sides; report the unanimous answer
@@ -12016,6 +12043,10 @@ whole_set_inherited_p (tree basefn, tree_code code, tree overrider,
     {
       contract_config_scope ccs (contract, basefn);
       if (TREE_CODE (contract) != code)
+	continue;
+      /* BASEFN's synthesized implicit preconditions are about its own
+	 parameters and 'this'; an overrider that needs them has its own.  */
+      if (contract_synthesized_implicit_p (contract))
 	continue;
       tree ctrl = CONTRACT_CONTROL_OBJECT (contract);
       if (!ctrl)
@@ -12307,8 +12338,7 @@ maybe_inherit_virtual_contract (tree overrider, tree basefn)
 {
   if (!flag_contract_control_objects)
     return;
-  if (DECL_HAS_CONTRACTS_P (overrider)
-      && !contract_only_has_inherited_p (overrider))
+  if (!contract_none_of_its_own_p (overrider))
     return;
   if (!DECL_HAS_CONTRACTS_P (basefn))
     return;
@@ -12335,7 +12365,12 @@ maybe_inherit_virtual_contract (tree overrider, tree basefn)
       return;
     }
 
+  /* A conveyor overrider keeps its synthesized implicit preconditions,
+     ahead of the inherited contracts.  */
   vec<tree, va_gc> *new_specs = NULL;
+  for (tree contract : fn_contracts (overrider))
+    if (contract_synthesized_implicit_p (contract))
+      vec_safe_push (new_specs, contract);
   for (tree contract : fn_contracts (basefn))
     {
       bool client, definition;
@@ -12346,6 +12381,8 @@ maybe_inherit_virtual_contract (tree overrider, tree basefn)
       else
 	continue;
       if (!client && !definition)
+	continue;
+      if (contract_synthesized_implicit_p (contract))
 	continue;
 
       tree inherited = synthesize_inherited_specifier (contract, basefn,
@@ -12358,6 +12395,10 @@ maybe_inherit_virtual_contract (tree overrider, tree basefn)
   contract_inherited_from->put (overrider, basefn);
   set_fn_contract_specifiers (overrider,
 			      build_contract_specifiers (new_specs));
+  /* An inherited conveyor precondition needs the implicit ones for
+     OVERRIDER's own reference parameters and 'this', as one of its own
+     would (a no-op if they are there already).  */
+  oa_synthesize_implicit_reference_safety_preconditions (overrider);
 }
 
 /* D4324 step 3: std::contracts::base_contract<Base>() -- an explicit,
