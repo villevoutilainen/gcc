@@ -3857,7 +3857,7 @@ finish_pseudo_destructor_expr (tree object, tree scope, tree destructor,
   /* D4324: a pseudo-destructor call is not permitted in a conveyor
      function or predicate.  */
   conveyor_violation_scope cvs;
-  if (conveyor_restrictions_active_p ())
+  if (side_effect_restrictions_active_p ())
     {
       if (conveyor_auto_probing_p ())
 	note_conveyor_auto_violation ();
@@ -5259,7 +5259,7 @@ finish_id_expression_1 (tree id_expression,
 	 restricted here.  */
       conveyor_violation_scope cvs;
       if (VAR_P (decl)
-	  && conveyor_restrictions_active_p ()
+	  && side_effect_restrictions_active_p ()
 	  && (DECL_THREAD_LOCAL_P (decl)
 	      || ((DECL_NAMESPACE_SCOPE_P (decl) || DECL_CLASS_SCOPE_P (decl))
 		  && !CP_TYPE_CONST_P (TREE_TYPE (decl)))))

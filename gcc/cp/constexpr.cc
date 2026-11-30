@@ -1034,7 +1034,7 @@ maybe_save_constexpr_fundef (tree fun)
 /* cp_walk_tree callback implementing the syntactic (non-flow-sensitive)
    D4324 conveyor-function restrictions that are best checked by
    walking the whole body at once, rather than at the point a
-   sub-expression is constructed (see conveyor_restrictions_active_p in
+   sub-expression is constructed (see restriction_level_now in
    contracts.cc/contracts.h for the point-of-construction checks --
    reinterpret_cast, new/delete, throw, co_await, base-to-derived
    static_cast, narrowing conversion -- that live alongside the
@@ -12142,7 +12142,7 @@ cxx_eval_outermost_constant_expr (tree t, bool allow_non_constant,
      rules can never have side effects or exhibit UB (a sub-expression
      that would need either simply isn't a constant expression at all,
      and fails with its own, conveyor-independent diagnostic instead).
-     So none of conveyor_restrictions_active_p's checks have anything
+     So none of restriction_level_now's checks have anything
      real to catch for the whole duration of this call, regardless of
      whether we were otherwise inside conveyor-restricted code when it
      was invoked.  See that flag's own comment in contracts.h for the

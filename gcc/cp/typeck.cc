@@ -3223,7 +3223,7 @@ lookup_destructor (tree object, tree scope, tree dtor_name,
   /* D4324: an explicit destructor call (as opposed to an implicit one at
      scope exit) is not permitted in a conveyor function or predicate.  */
   conveyor_violation_scope cvs;
-  if (conveyor_restrictions_active_p ())
+  if (side_effect_restrictions_active_p ())
     {
       if (conveyor_auto_probing_p ())
 	note_conveyor_auto_violation ();
@@ -4799,7 +4799,7 @@ cp_build_function_call_vec (tree function, vec<tree, va_gc> **params,
      path didn't handle this call (see finish_call_expr's own fallback to
      this function), not just when it's genuinely unresolvable.  */
   conveyor_violation_scope cvs;
-  if (conveyor_restrictions_active_p ())
+  if (side_effect_restrictions_active_p ())
     {
       /* D4324: see build_over_call's own identical comment (call.cc) --
 	 force a still-undecided 'conveyor(auto)' FNDECL's deduction now,
@@ -5608,7 +5608,7 @@ static void
 conveyor_check_constant_shift_count (location_t loc, tree count, tree type,
 				     tsubst_flags_t complain)
 {
-  if (!(complain & tf_error) || !conveyor_restrictions_active_p ())
+  if (!(complain & tf_error) || !ub_restrictions_active_p ())
     return;
   unsigned prec = TYPE_PRECISION (type);
   if (tree_int_cst_sgn (count) >= 0 && compare_tree_int (count, prec) < 0)
@@ -6601,7 +6601,7 @@ cp_build_binary_op (const op_location_t &location,
 	 so is checked here, at the point of construction, rather than in
 	 the post-hoc walker in contracts.cc).  */
       if ((code0 == POINTER_TYPE || code1 == POINTER_TYPE)
-	  && conveyor_restrictions_active_p ())
+	  && ub_restrictions_active_p ())
 	{
 	  if (conveyor_auto_probing_p ())
 	    note_conveyor_auto_violation ();
@@ -9047,7 +9047,7 @@ build_static_cast_1 (location_t loc, tree type, tree expr, bool c_cast_p,
 	 own 'return __v;', __v already exactly strong_ordering) once
 	 this exclusion was missing.  */
       conveyor_violation_scope cvs;
-      if (conveyor_restrictions_active_p ()
+      if (ub_restrictions_active_p ()
 	  && !same_type_ignoring_top_level_qualifiers_p (intype, TREE_TYPE (type)))
 	{
 	  if (conveyor_auto_probing_p ())
@@ -9271,7 +9271,7 @@ build_static_cast_1 (location_t loc, tree type, tree expr, bool c_cast_p,
 	 the reference-cast branch's own comment for why this must be
 	 excluded from the conveyor restriction.  */
       conveyor_violation_scope cvs;
-      if (conveyor_restrictions_active_p ()
+      if (ub_restrictions_active_p ()
 	  && !same_type_ignoring_top_level_qualifiers_p (intype, type))
 	{
 	  if (conveyor_auto_probing_p ())
@@ -9729,7 +9729,7 @@ build_reinterpret_cast (location_t loc, tree type, tree expr,
     return error_mark_node;
 
   conveyor_violation_scope cvs;
-  if (conveyor_restrictions_active_p ())
+  if (ub_restrictions_active_p ())
     {
       if (conveyor_auto_probing_p ())
 	note_conveyor_auto_violation ();

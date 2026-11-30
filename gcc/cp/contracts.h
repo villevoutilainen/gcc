@@ -1087,9 +1087,30 @@ extern bool contract_condition_constify_p;
    type opts into D4324 conveyor-function rules (is_conveyor member).  */
 extern bool contract_condition_conveyor_p;
 
-/* True if conveyor-function syntactic restrictions should be rejected
-   right now (see contracts.cc for the exact conditions).  */
-extern bool conveyor_restrictions_active_p		(void);
+/* How strongly the code being built right now is restricted (see
+   contracts.cc for the exact conditions).  A conveyor context is also
+   restricted at every weaker level.  Nothing is side_effect_free yet.  */
+enum class restriction_level { none, side_effect_free, conveyor };
+extern restriction_level restriction_level_now		(void);
+
+/* True if the rules that keep code free of side effects apply right now:
+   callees, indirect calls, static-storage and thread_local variables,
+   throw, new/delete, co_await, destructor calls, writes through const
+   access, the contract checks in the code.  */
+inline bool
+side_effect_restrictions_active_p ()
+{
+  return restriction_level_now () >= restriction_level::side_effect_free;
+}
+
+/* True if the rules that keep code free of undefined behavior apply
+   right now: downcasts, pointer comparisons, shift counts, uninitialized
+   locals, unsequenced accesses, reinterpret_cast, narrowing.  */
+inline bool
+ub_restrictions_active_p ()
+{
+  return restriction_level_now () == restriction_level::conveyor;
+}
 
 /* True while building or evaluating a converted constant expression or
    any other manifestly constant expression (an explicit-specifier's own
@@ -1098,7 +1119,7 @@ extern bool conveyor_restrictions_active_p		(void);
    have side effects or UB by the core language's own rules (if it did,
    it simply wouldn't BE a constant expression, and evaluation fails
    with its own, conveyor-independent diagnostic), so none of
-   conveyor_restrictions_active_p's restrictions have anything real to
+   restriction_level_now's restrictions have anything real to
    check here regardless of whether we're otherwise inside conveyor-
    restricted code.  See contracts.cc for the full rationale; set from
    both gcc/cp/call.cc's build_converted_constant_expr_internal (the
@@ -1144,12 +1165,12 @@ public:
 /* Non-null while attempting a D4324 'conveyor(auto)' per-instantiation
    deduction (see maybe_instantiate_conveyor in pt.cc): points at the
    deduction attempt's own "did we find a violation" flag.  Every one
-   of conveyor_restrictions_active_p's many scattered callers is
+   of restriction_level_now's many scattered callers is
    expected to check conveyor_auto_probing_p () itself and, if true,
    call note_conveyor_auto_violation () instead of diagnosing.  The usual
    shape at each call site is:
 
-     if (conveyor_restrictions_active_p ())
+     if (side_effect_restrictions_active_p ())
        {
 	 if (conveyor_auto_probing_p ())
 	   note_conveyor_auto_violation ();
@@ -1264,7 +1285,7 @@ conveyor_auto_note_violation_in (tree fn)
 
 /* RAII sentinel for a single conveyor(auto) probe attempt: while
    alive, conveyor_auto_probing_p () is true and every violation
-   conveyor_restrictions_active_p's callers see anywhere sets
+   restriction_level_now's callers see anywhere sets
    *VIOLATION.  Probes nest correctly (a conveyor(auto) function's own
    body may itself call another conveyor(auto) function, whose
    deduction must run to answer the outer probe's own callee-is-

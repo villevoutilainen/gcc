@@ -676,7 +676,7 @@ delete_sanity (location_t loc, tree exp, tree size, bool doing_vec,
     return exp;
 
   conveyor_violation_scope cvs;
-  if (conveyor_restrictions_active_p ())
+  if (side_effect_restrictions_active_p ())
     {
       if (conveyor_auto_probing_p ())
 	note_conveyor_auto_violation ();

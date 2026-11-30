@@ -30576,7 +30576,7 @@ instantiate_body (tree pattern, tree args, tree d, bool nested_p)
    answer isn't resolved yet (DECL_CONVEYOR_AUTO_RESOLVED_P), this
    decides it right here, framing the upcoming body substitution as an
    active conveyor(auto) probe (contracts.h): D is temporarily marked
-   as if plain 'conveyor', so conveyor_restrictions_active_p -- and
+   as if plain 'conveyor', so restriction_level_now -- and
    everything built on it, both the point-of-construction checks
    scattered across the front end and check_conveyor_function_body's
    own post-hoc "every path returns" check (called later, from

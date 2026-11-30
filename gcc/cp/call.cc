@@ -11254,7 +11254,7 @@ build_over_call (struct z_candidate *cand, int flags, tsubst_flags_t complain)
   /* D4324: a call from conveyor-restricted code (a 'conveyor'-declared
      function's own body, or the condition text of a conveyor-flavored
      contract) must itself target a 'conveyor'-declared function -- the
-     mandatory UB-freedom checks conveyor_restrictions_active_p's other
+     mandatory UB-freedom checks restriction_level_now's other
      callers already enforce only ever look at the literal expression
      text handed to them, never recursing into a callee's own body, so
      without this, "this call's condition has no UB" was true only of the
@@ -11284,7 +11284,7 @@ build_over_call (struct z_candidate *cand, int flags, tsubst_flags_t complain)
      narrow, name-based ban on std::unreachable() specifically, which is
      unaffected by this check and still applies independently.  */
   conveyor_violation_scope cvs;
-  if (conveyor_restrictions_active_p ())
+  if (side_effect_restrictions_active_p ())
     {
       /* D4324: force a still-undecided 'conveyor(auto)' FN's deduction
 	 now, before the callee-must-be-conveyor check below reads

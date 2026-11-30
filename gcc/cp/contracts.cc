@@ -1051,7 +1051,7 @@ finish_contract_condition (cp_expr condition)
     return condition;
 
   /* A conveyor predicate's: unsequenced accesses (P4445 BUG-12).  */
-  if (conveyor_restrictions_active_p ())
+  if (ub_restrictions_active_p ())
     {
       conveyor_check_unsequenced (condition);
       conveyor_check_unsequenced_in_lambdas (condition);
@@ -1102,7 +1102,7 @@ bool contract_condition_conveyor_p = false;
    is_conveyor/is_symbolic, see contract_control_bool_member below) at
    compile time -- this call has nothing to do with whatever function
    happens to be mid-compilation (current_function_decl) at the exact
-   moment it runs, so none of conveyor_restrictions_active_p's own
+   moment it runs, so none of restriction_level_now's own
    restrictions, including the callee-must-be-conveyor check in
    call.cc's build_over_call/typeck.cc's cp_build_function_call_vec,
    should ever apply to it.  Found and fixed via direct testing: without
@@ -1130,7 +1130,7 @@ bool suppress_conveyor_restrictions_for_trait_query_p = false;
    core constant expression for any other reason, simply isn't a valid
    constant expression at all, and evaluation fails with its own,
    conveyor-independent diagnostic -- see cxx_eval_outermost_constant_
-   expr in constexpr.cc). So none of conveyor_restrictions_active_p's
+   expr in constexpr.cc). So none of restriction_level_now's
    restrictions have anything real left to check while evaluating one,
    regardless of whether we're otherwise inside conveyor-restricted
    code. Found and fixed via direct testing: instantiating std::pair's
@@ -1275,15 +1275,16 @@ conveyor_rule_error_at (location_t loc, const char *gmsgid, ...)
 /* See contracts.h.  */
 tree conveyor_auto_probe_decl;
 
-/* True if constructs subject to the D4324 conveyor-function syntactic
-   restrictions (gcc/cp/constexpr.cc's check_conveyor_function_body, and
-   the point-of-construction checks alongside it) should be rejected
-   right now -- either because we are in the body of a function declared
-   with the 'conveyor' function-specifier, or because we are parsing/
-   substituting a contract condition whose control object says
-   is_conveyor() == true.  Note this deliberately does NOT cover a
-   contract control object's own operator(): only the condition itself
-   is ever checked against conveyor rules.  */
+/* The strength of the D4324 restrictions on the code being built right
+   now (gcc/cp/constexpr.cc's check_conveyor_function_body, and the
+   point-of-construction checks alongside it): conveyor in the body of a
+   function declared with the 'conveyor' function-specifier, or while
+   parsing/substituting a contract condition whose control object says
+   is_conveyor() == true; none otherwise.  Note this deliberately does
+   NOT cover a contract control object's own operator(): only the
+   condition itself is ever checked against conveyor rules.  Callers ask
+   side_effect_restrictions_active_p or ub_restrictions_active_p
+   (contracts.h), by which kind of rule they enforce.  */
 
 /* True while building the call of a control object's operator() with a
    condition's operands: like the plain call with the context, which is
@@ -1292,19 +1293,19 @@ tree conveyor_auto_probe_decl;
 
 static bool suppress_conveyor_restrictions_for_control_call_p;
 
-bool
-conveyor_restrictions_active_p ()
+restriction_level
+restriction_level_now ()
 {
   if (suppress_conveyor_restrictions_for_trait_query_p)
-    return false;
+    return restriction_level::none;
   if (suppress_conveyor_restrictions_for_control_call_p)
-    return false;
+    return restriction_level::none;
   if (suppress_conveyor_restrictions_for_converted_constant_expr_p)
-    return false;
+    return restriction_level::none;
   if (suppress_conveyor_restrictions_for_deleting_dtor_p)
-    return false;
+    return restriction_level::none;
   if (suppress_conveyor_restrictions_after_violation_p)
-    return false;
+    return restriction_level::none;
   /* None of these checks exist to reject code that can never actually
      execute: they exist to prove the code that *does* run at runtime is
      UB-free. cp_unevaluated_operand covers exactly that -- decltype's,
@@ -1321,16 +1322,16 @@ conveyor_restrictions_active_p ()
      queries like is_scalar_v unusable from conveyor-restricted code for
      no actual UB-freedom reason.  */
   if (cp_unevaluated_operand)
-    return false;
+    return restriction_level::none;
   if (contract_condition_conveyor_p)
-    return true;
+    return restriction_level::conveyor;
   if (conveyor_spliced_probe_p
       && current_function_decl == conveyor_spliced_probe_function)
-    return true;
+    return restriction_level::conveyor;
   if (current_function_decl
       && DECL_DECLARED_CONVEYOR_P (current_function_decl))
-    return true;
-  return false;
+    return restriction_level::conveyor;
+  return restriction_level::none;
 }
 
 /* See contracts.h.  */
@@ -1477,7 +1478,7 @@ static void
 conveyor_check_spliced_use (const char *gmsgid, tree arg1, tree arg2,
 			    tree decl)
 {
-  if (!conveyor_restrictions_active_p ())
+  if (!side_effect_restrictions_active_p ())
     return;
   if (conveyor_auto_probing_p ())
     {
@@ -4034,7 +4035,7 @@ maybe_contract_wrap_call (tree fndecl, tree call)
 
   /* A check made by a conveyor caller is part of its code, so it must be
      a conveyor check, ignored or not (conveyor_check_contract_check).  */
-  if (conveyor_restrictions_active_p ())
+  if (side_effect_restrictions_active_p ())
     for (tree contract : fn_contracts (fndecl))
       if (!CONTRACT_CONDITION_DEFERRED_P (contract)
 	  && contract_runs_on_side (contract, ccs_wrapper, fndecl))
@@ -8802,7 +8803,7 @@ contract_control_bool_member_1 (tree ctrl, const char *name,
      See suppress_conveyor_restrictions_for_trait_query_p's own comment:
      this call -- and its evaluation just below, in case the trait
      method's own body itself calls something else -- must never be
-     subject to conveyor_restrictions_active_p's restrictions, which
+     subject to restriction_level_now's restrictions, which
      have nothing to do with this internal, compile-time-only probe.  */
   bool saved_suppress = suppress_conveyor_restrictions_for_trait_query_p;
   suppress_conveyor_restrictions_for_trait_query_p = true;

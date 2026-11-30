@@ -9932,7 +9932,7 @@ cp_finish_decl (tree decl, tree init, bool init_const_expr_p,
      local automatic variables are subject to this -- not statics or
      thread_locals (those have their own, separate restriction), not
      externs, and not namespace/class-scope variables.  */
-  if (VAR_P (decl) && !init && conveyor_restrictions_active_p ()
+  if (VAR_P (decl) && !init && ub_restrictions_active_p ()
       && at_function_scope_p ()
       && !TREE_STATIC (decl) && !DECL_EXTERNAL (decl))
     {

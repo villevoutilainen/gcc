@@ -1562,7 +1562,7 @@ finish_co_await_expr (location_t kw, tree expr)
     return error_mark_node;
 
   conveyor_violation_scope cvs;
-  if (conveyor_restrictions_active_p ())
+  if (side_effect_restrictions_active_p ())
     {
       if (conveyor_auto_probing_p ())
 	note_conveyor_auto_violation ();

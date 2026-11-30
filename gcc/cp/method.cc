@@ -3187,7 +3187,7 @@ synthesized_method_walk (tree ctype, special_function_kind sfk, bool const_p,
      CONVEYOR_P (fn) ending up true for a plain compiler-generated
      special member in an ordinary program (one that never uses
      -fcontract-control-objects at all) would incorrectly make
-     conveyor_restrictions_active_p () start rejecting perfectly
+     restriction_level_now () start rejecting perfectly
      ordinary constructs (casts, throws, etc.) in its synthesized body.  */
   if (conveyor_p)
     *conveyor_p = flag_contract_control_objects;
