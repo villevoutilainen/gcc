@@ -327,6 +327,7 @@ extern bool contract_control_constifies		(tree, contract_check_side, tree, bool 
 extern bool contract_control_is_conveyor		(tree, contract_check_side, tree, bool = false);
 extern bool contract_control_is_symbolic		(tree, contract_check_side, tree, bool = false);
 extern bool contract_control_conveyor_like		(tree, contract_check_side, tree, bool = false);
+extern bool contract_control_side_effect_free_like	(tree, contract_check_side, tree, bool = false);
 extern bool contract_failure_terminates_p	(tree, tree);
 /* Whether PARM is a parameter of a predicate core function that one of
    its condition's captured locals, not itself a reference, is passed to
@@ -1083,15 +1084,26 @@ extern bool oa_could_alias_as_parameters_public (tree a, tree b);
    default).  */
 extern bool contract_condition_constify_p;
 
-/* True while parsing/substituting a contract condition whose control
-   type opts into D4324 conveyor-function rules (is_conveyor member).  */
-extern bool contract_condition_conveyor_p;
-
 /* How strongly the code being built right now is restricted (see
    contracts.cc for the exact conditions).  A conveyor context is also
    restricted at every weaker level.  */
 enum class restriction_level { none, side_effect_free, conveyor };
 extern restriction_level restriction_level_now		(void);
+
+/* While parsing/substituting a contract condition, the restriction level
+   its control type opts into: conveyor (is_conveyor and the traits that
+   imply it), side_effect_free (is_side_effect_free), or none.  */
+extern restriction_level contract_condition_level;
+extern restriction_level contract_control_restriction_level
+  (tree, contract_check_side, tree, bool = false);
+
+/* True while parsing/substituting a contract condition that is
+   restricted, side_effect_free or conveyor.  */
+inline bool
+contract_condition_restricted_p ()
+{
+  return contract_condition_level != restriction_level::none;
+}
 
 /* True if the rules that keep code free of side effects apply right now:
    callees, indirect calls, static-storage and thread_local variables,
@@ -1265,7 +1277,7 @@ inline bool
 conveyor_auto_probing_p (void)
 {
   return conveyor_auto_probe_violation_p != nullptr
-	 && !contract_condition_conveyor_p
+	 && !contract_condition_restricted_p ()
 	 && restriction_level_now () != restriction_level::side_effect_free;
 }
 
@@ -1435,7 +1447,8 @@ extern bool suppress_conveyor_restrictions_for_trait_query_p;
    absorbed into the other function's deduction.  */
 class conveyor_instantiation_context_sentinel
 {
-  bool saved_trait, saved_cce, saved_dtor, saved_violation, saved_condition;
+  bool saved_trait, saved_cce, saved_dtor, saved_violation;
+  restriction_level saved_condition;
   bool saved_spliced;
   conveyor_auto_probe_sentinel probe;
 
@@ -1445,7 +1458,7 @@ public:
       saved_cce (suppress_conveyor_restrictions_for_converted_constant_expr_p),
       saved_dtor (suppress_conveyor_restrictions_for_deleting_dtor_p),
       saved_violation (suppress_conveyor_restrictions_after_violation_p),
-      saved_condition (contract_condition_conveyor_p),
+      saved_condition (contract_condition_level),
       saved_spliced (conveyor_spliced_probe_p),
       probe (nullptr, conveyor_auto_probe_decl != d)
   {
@@ -1454,7 +1467,7 @@ public:
     suppress_conveyor_restrictions_for_converted_constant_expr_p = false;
     suppress_conveyor_restrictions_for_deleting_dtor_p = false;
     suppress_conveyor_restrictions_after_violation_p = false;
-    contract_condition_conveyor_p = false;
+    contract_condition_level = restriction_level::none;
   }
   ~conveyor_instantiation_context_sentinel ()
   {
@@ -1462,7 +1475,7 @@ public:
     suppress_conveyor_restrictions_for_converted_constant_expr_p = saved_cce;
     suppress_conveyor_restrictions_for_deleting_dtor_p = saved_dtor;
     suppress_conveyor_restrictions_after_violation_p = saved_violation;
-    contract_condition_conveyor_p = saved_condition;
+    contract_condition_level = saved_condition;
     conveyor_spliced_probe_p = saved_spliced;
   }
 };

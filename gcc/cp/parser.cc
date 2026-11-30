@@ -35026,11 +35026,11 @@ cp_parser_late_contract_condition (cp_parser *parser, tree fn, tree contract)
   if (constify_p)
     current_class_ref = view_as_const (current_class_ref);
 
-  bool conveyor_p = flag_contract_control_objects
-    && contract_control_conveyor_like (CONTRACT_CONTROL_OBJECT (contract),
-					contract_side_of (contract, fn), fn);
-  auto conveyor_ovr = make_temp_override (contract_condition_conveyor_p,
-					  conveyor_p);
+  auto conveyor_ovr
+    = make_temp_override (contract_condition_level,
+			  contract_control_restriction_level
+			    (CONTRACT_CONTROL_OBJECT (contract),
+			     contract_side_of (contract, fn), fn));
 
   /* Parse the condition, ensuring that parameters or the return variable
      aren't flagged for use outside the body of a function.  */
@@ -35232,11 +35232,11 @@ cp_parser_late_object_contracts (cp_parser *parser, tree decl)
 	: true;
       auto constify_ovr = make_temp_override (contract_condition_constify_p,
 					      constify_p);
-      bool conveyor_p = flag_contract_control_objects
-	&& contract_control_conveyor_like (CONTRACT_CONTROL_OBJECT (contract),
-					    side, decl);
-      auto conveyor_ovr = make_temp_override (contract_condition_conveyor_p,
-					      conveyor_p);
+      auto conveyor_ovr
+	= make_temp_override (contract_condition_level,
+			      contract_control_restriction_level
+				(CONTRACT_CONTROL_OBJECT (contract), side,
+				 decl));
 
       begin_scope (sk_contract, decl);
       bool old_pc = processing_postcondition;
@@ -35515,11 +35515,11 @@ cp_parser_contract_assert (cp_parser *parser, cp_token *token)
   if (constify_p)
     current_class_ref = view_as_const (current_class_ref);
 
-  bool conveyor_p = flag_contract_control_objects
-    && contract_control_conveyor_like (control_object, ccs_not_applicable,
-					current_function_decl);
-  auto conveyor_ovr = make_temp_override (contract_condition_conveyor_p,
-					  conveyor_p);
+  auto conveyor_ovr
+    = make_temp_override (contract_condition_level,
+			  contract_control_restriction_level
+			    (control_object, ccs_not_applicable,
+			     current_function_decl));
 
   /* Parse the condition.  */
   begin_scope (sk_contract, current_function_decl);
@@ -35922,11 +35922,10 @@ cp_parser_function_contract_specifier (cp_parser *parser, tree params)
       if (constify_p)
 	current_class_ref = view_as_const (current_class_ref);
 
-      bool conveyor_p = flag_contract_control_objects
-	&& contract_control_conveyor_like (control_object, ccs_definition,
-					   NULL_TREE);
-      auto conveyor_ovr = make_temp_override (contract_condition_conveyor_p,
-					      conveyor_p);
+      auto conveyor_ovr
+	= make_temp_override (contract_condition_level,
+			      contract_control_restriction_level
+				(control_object, ccs_definition, NULL_TREE));
 
       /* Parse the condition, ensuring that parameters or the return variable
        aren't flagged for use outside the body of a function.  */

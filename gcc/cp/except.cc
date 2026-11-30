@@ -644,7 +644,7 @@ build_throw (location_t loc, tree exp, tsubst_flags_t complain)
 	  conveyor_rule_error_at (loc, "%<throw%>-expression not permitted in "
 				  "a %s function or predicate",
 				  restriction_level_name ());
-	  if (contract_condition_conveyor_p)
+	  if (contract_condition_restricted_p ())
 	    return error_mark_node;
 	}
       cvs.violated ();

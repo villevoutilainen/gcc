@@ -612,6 +612,14 @@ namespace contracts
   // nothing new and are unaffected.
   //
   // A control type may also optionally declare
+  //   static constexpr bool is_side_effect_free(assertion_static_info)
+  //   { return true; }
+  // (D4324) to require that the predicate be free of side effects -- the
+  // rules of the 'side_effect_free' function-specifier, conveyor's own
+  // without its checks against undefined behavior.  is_conveyor, and
+  // every trait that implies it, implies is_side_effect_free.
+  //
+  // A control type may also optionally declare
   //   static constexpr bool is_conveyor(assertion_static_info) { return true; }
   // (D4324) to require that the predicate itself -- not this control
   // type's own operator(), which is never checked -- satisfy the
@@ -1787,6 +1795,23 @@ namespace contracts
   };
 
   inline constexpr conveyor_assert conveyor_assert_v{};
+
+  // D4324: like conveyor_assert, but declares is_side_effect_free() true
+  // instead of is_conveyor(): the condition must be free of side effects
+  // (the 'side_effect_free' function-specifier's rules), with none of
+  // conveyor's checks against undefined behavior.  It may be used in a
+  // side_effect_free function, not in a conveyor one.
+  struct side_effect_free_assert : conveyor_assert {
+    using conveyor_assert::conveyor_assert;
+
+    static constexpr bool
+    is_conveyor(assertion_static_info) noexcept { return false; }
+
+    static constexpr bool
+    is_side_effect_free(assertion_static_info) noexcept { return true; }
+  };
+
+  inline constexpr side_effect_free_assert side_effect_free_assert_v{};
 
   // Identical to conveyor_assert above in every respect but one: this
   // additionally declares never_proven() true, exempting a contract_

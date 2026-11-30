@@ -1571,7 +1571,7 @@ finish_co_await_expr (location_t kw, tree expr)
 	  conveyor_rule_error_at (kw, "%<co_await%>-expression not permitted "
 				  "in a %s function or predicate",
 				  restriction_level_name ());
-	  if (contract_condition_conveyor_p)
+	  if (contract_condition_restricted_p ())
 	    return error_mark_node;
 	}
       cvs.violated ();

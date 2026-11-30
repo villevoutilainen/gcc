@@ -4129,7 +4129,7 @@ build_new (location_t loc, vec<tree, va_gc> **placement, tree type,
 	  conveyor_rule_error_at (loc, "%<new%>-expression not permitted in a "
 				  "%s function or predicate",
 				  restriction_level_name ());
-	  if (contract_condition_conveyor_p)
+	  if (contract_condition_restricted_p ())
 	    return error_mark_node;
 	}
       cvs.violated ();

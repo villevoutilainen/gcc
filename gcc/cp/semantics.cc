@@ -3866,7 +3866,7 @@ finish_pseudo_destructor_expr (tree object, tree scope, tree destructor,
 	  conveyor_rule_error_at (loc, "pseudo-destructor call not permitted "
 				  "in a %s function or predicate",
 				  restriction_level_name ());
-	  if (contract_condition_conveyor_p)
+	  if (contract_condition_restricted_p ())
 	    return error_mark_node;
 	}
       cvs.violated ();
@@ -5281,7 +5281,7 @@ finish_id_expression_1 (tree id_expression,
 					"duration not permitted in a "
 					"%s function or predicate", decl,
 					restriction_level_name ());
-	      if (contract_condition_conveyor_p)
+	      if (contract_condition_restricted_p ())
 		return error_mark_node;
 	    }
 	  cvs.violated ();

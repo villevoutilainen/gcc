@@ -11312,7 +11312,7 @@ build_over_call (struct z_candidate *cand, int flags, tsubst_flags_t complain)
 	  else
 	    {
 	      restricted_callee_error (fn);
-	      if (contract_condition_conveyor_p)
+	      if (contract_condition_restricted_p ())
 		return error_mark_node;
 	    }
 	  cvs.violated ();

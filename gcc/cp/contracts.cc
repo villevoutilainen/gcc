@@ -778,8 +778,12 @@ contract_check_level (tree contract, contract_check_side side, tree fn)
   tree ctrl = CONTRACT_CONTROL_OBJECT (contract);
   if (ctrl == error_mark_node)
     return restriction_level::conveyor;
-  if (ctrl && contract_control_conveyor_like (ctrl, side, fn))
+  if (!ctrl)
+    return restriction_level::none;
+  if (contract_control_conveyor_like (ctrl, side, fn))
     return restriction_level::conveyor;
+  if (contract_control_side_effect_free_like (ctrl, side, fn))
+    return restriction_level::side_effect_free;
   return restriction_level::none;
 }
 
@@ -897,9 +901,15 @@ conveyor_check_contract_check (tree contract, contract_check_side side,
 	inform (loc, "declared here");
     }
   if (reported)
-    inform (loc, "a contract check that is part of the code of a conveyor "
-	    "function or predicate must be a conveyor check, whether or "
-	    "not it is ignored");
+    {
+      inform (loc, "a contract check that is part of the code of a conveyor "
+	      "function or predicate must be a conveyor check, whether or "
+	      "not it is ignored");
+      if (have == restriction_level::side_effect_free)
+	inform (loc, "a %<side_effect_free%> control object is not enough in "
+		"a conveyor function or predicate: it carries no guarantee "
+		"against undefined behavior");
+    }
 }
 
 /* See contracts.h.  */
@@ -1163,12 +1173,10 @@ view_as_const (tree decl)
 
 bool contract_condition_constify_p = false;
 
-/* True while parsing or substituting a contract condition whose control
-   type opts into D4324 conveyor-function rules (is_conveyor == true).
-   Set via contract_control_is_conveyor at the same call sites as
-   contract_condition_constify_p above.  */
+/* See contracts.h.  Set via contract_control_restriction_level at the
+   same call sites as contract_condition_constify_p above.  */
 
-bool contract_condition_conveyor_p = false;
+restriction_level contract_condition_level = restriction_level::none;
 
 /* True while D4324's own internal machinery is probing a contract
    control object's own trait members (is_ignored/constify/assumable/
@@ -1400,8 +1408,8 @@ restriction_level_now ()
      no actual UB-freedom reason.  */
   if (cp_unevaluated_operand)
     return restriction_level::none;
-  if (contract_condition_conveyor_p)
-    return restriction_level::conveyor;
+  if (contract_condition_restricted_p ())
+    return contract_condition_level;
   if (conveyor_spliced_probe_p
       && current_function_decl == conveyor_spliced_probe_function)
     return restriction_level::conveyor;
@@ -1440,8 +1448,8 @@ restricted_callee_error (tree fn)
     reported = conveyor_rule_error_at (input_location, "call to %qD, which "
 				       "is not declared %<side_effect_free%> "
 				       "or %<conveyor%>, not permitted in a "
-				       "side_effect_free function or "
-				       "predicate", fn);
+				       "%s function or predicate", fn,
+				       "side_effect_free");
   if (!reported)
     return;
   inform (DECL_SOURCE_LOCATION (fn), "%qD declared here", fn);
@@ -4770,9 +4778,8 @@ tsubst_object_contract_specifiers (tree pattern_decl, tree new_decl,
 			       ? contract_control_constifies (ctrl, side, new_decl)
 			       : true);
       auto conveyor_ovr
-	= make_temp_override (contract_condition_conveyor_p,
-			       flag_contract_control_objects
-			       && contract_control_conveyor_like (ctrl, side,
+	= make_temp_override (contract_condition_level,
+			      contract_control_restriction_level (ctrl, side,
 								  new_decl));
 
       tree oldvar = NULL_TREE, newvar = NULL_TREE;
@@ -5500,12 +5507,11 @@ rebuild_postconditions (tree fndecl)
       auto constify_ovr
 	= make_temp_override (contract_condition_constify_p, constify_p);
 
-      bool conveyor_p = flag_contract_control_objects
-	&& contract_control_conveyor_like (CONTRACT_CONTROL_OBJECT (contract),
-					    contract_side_of (contract, fndecl),
-					    fndecl);
       auto conveyor_ovr
-	= make_temp_override (contract_condition_conveyor_p, conveyor_p);
+	= make_temp_override (contract_condition_level,
+			      contract_control_restriction_level
+				(CONTRACT_CONTROL_OBJECT (contract),
+				 contract_side_of (contract, fndecl), fndecl));
 
       condition = tsubst_expr (condition, make_tree_vec (0),
 			       tf_warning_or_error, fndecl);
@@ -10910,6 +10916,36 @@ contract_control_conveyor_like (tree ctrl, contract_check_side side, tree owner_
   return contract_control_is_conveyor (ctrl, side, owner_fn, quiet)
 	 || contract_control_analyzed_conveyor (ctrl, side, owner_fn, quiet)
 	 || contract_control_proven_conveyor (ctrl, side, owner_fn, quiet);
+}
+
+/* True if CTRL is side_effect_free for any reason: is_side_effect_free,
+   or conveyor-like (conveyor implies side_effect_free).  Never use it
+   where conveyor is meant: a side_effect_free check carries no proof of
+   UB-freedom, establishes no trusted facts and is never strict.  */
+
+bool
+contract_control_side_effect_free_like (tree ctrl, contract_check_side side,
+					tree owner_fn, bool quiet)
+{
+  return (contract_control_bool_member (ctrl, "is_side_effect_free", side,
+					owner_fn, quiet) == 1
+	  || contract_control_conveyor_like (ctrl, side, owner_fn, quiet));
+}
+
+/* The restriction level CTRL opts its condition into, for SIDE of
+   OWNER_FN; none without -fcontract-control-objects.  */
+
+restriction_level
+contract_control_restriction_level (tree ctrl, contract_check_side side,
+				    tree owner_fn, bool quiet)
+{
+  if (!flag_contract_control_objects)
+    return restriction_level::none;
+  if (contract_control_conveyor_like (ctrl, side, owner_fn, quiet))
+    return restriction_level::conveyor;
+  if (contract_control_side_effect_free_like (ctrl, side, owner_fn, quiet))
+    return restriction_level::side_effect_free;
+  return restriction_level::none;
 }
 
 /* Symbolic mirror of contract_control_conveyor_like immediately

@@ -3232,7 +3232,7 @@ lookup_destructor (tree object, tree scope, tree dtor_name,
 	  conveyor_rule_error_at (input_location, "explicit destructor call "
 				  "not permitted in a %s function or "
 				  "predicate", restriction_level_name ());
-	  if (contract_condition_conveyor_p)
+	  if (contract_condition_restricted_p ())
 	    return error_mark_node;
 	}
       cvs.violated ();
@@ -4819,7 +4819,7 @@ cp_build_function_call_vec (tree function, vec<tree, va_gc> **params,
 				      "function not permitted in a %s "
 				      "function or predicate",
 				      restriction_level_name ());
-	      if (contract_condition_conveyor_p)
+	      if (contract_condition_restricted_p ())
 		return error_mark_node;
 	    }
 	  cvs.violated ();
@@ -4834,7 +4834,7 @@ cp_build_function_call_vec (tree function, vec<tree, va_gc> **params,
 	  else
 	    {
 	      restricted_callee_error (fndecl);
-	      if (contract_condition_conveyor_p)
+	      if (contract_condition_restricted_p ())
 		return error_mark_node;
 	    }
 	  cvs.violated ();
@@ -6607,7 +6607,7 @@ cp_build_binary_op (const op_location_t &location,
 	      conveyor_rule_error_at (location, "pointer relational comparison "
 				      "not permitted in a conveyor function or "
 				      "predicate");
-	      if (contract_condition_conveyor_p)
+	      if (contract_condition_restricted_p ())
 		return error_mark_node;
 	    }
 	}
@@ -9055,7 +9055,7 @@ build_static_cast_1 (location_t loc, tree type, tree expr, bool c_cast_p,
 				      "base-to-derived conversion not "
 				      "permitted in a conveyor function or "
 				      "predicate");
-	      if (contract_condition_conveyor_p)
+	      if (contract_condition_restricted_p ())
 		return error_mark_node;
 	    }
 	  cvs.violated ();
@@ -9279,7 +9279,7 @@ build_static_cast_1 (location_t loc, tree type, tree expr, bool c_cast_p,
 				      "base-to-derived conversion not "
 				      "permitted in a conveyor function or "
 				      "predicate");
-	      if (contract_condition_conveyor_p)
+	      if (contract_condition_restricted_p ())
 		return error_mark_node;
 	    }
 	  cvs.violated ();
@@ -9744,7 +9744,7 @@ build_reinterpret_cast (location_t loc, tree type, tree expr,
 	{
 	  conveyor_rule_error_at (loc, "%<reinterpret_cast%> not permitted in "
 				  "a conveyor function or predicate");
-	  if (contract_condition_conveyor_p)
+	  if (contract_condition_restricted_p ())
 	    return error_mark_node;
 	}
       cvs.violated ();
