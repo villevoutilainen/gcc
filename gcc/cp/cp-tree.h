@@ -3339,6 +3339,13 @@ struct GTY(()) lang_decl_fn {
      resolved_p is set -- see maybe_instantiate_conveyor in pt.cc.  */
   unsigned conveyor_p : 1;
 
+  /* True if this function was declared with the D4324 context-sensitive
+     'side_effect_free' trailing function-specifier: conveyor's side-
+     effect rules without its UB-avoidance checks.  Never set together
+     with conveyor_p.  Declaration-only: does not affect the function's
+     type or mangling.  */
+  unsigned side_effect_free_p : 1;
+
   /* True if this function was declared with the (axiom contracts)
      context-sensitive 'symbolic' trailing function-specifier -- such a
      function may never be defined.  Declaration-only: does not affect
@@ -3399,7 +3406,7 @@ struct GTY(()) lang_decl_fn {
      tree node always starts with every lang_decl_fn bit clear.  */
   unsigned oa_refsafety_synthesized_p : 1;
 
-  /* 30-bits padding on 64-bit host.  */
+  /* 29-bits padding on 64-bit host.  */
 
   /* For a non-thunk function decl, this is a tree list of
      friendly classes. For a thunk function decl, it is the
@@ -3986,6 +3993,25 @@ struct GTY(()) lang_decl {
 #define CLEAR_DECL_DECLARED_CONVEYOR_P(NODE) \
   (retrofit_lang_decl (FUNCTION_DECL_CHECK (STRIP_TEMPLATE (NODE))),	\
    LANG_DECL_FN_CHECK (STRIP_TEMPLATE (NODE))->conveyor_p = false)
+
+/* True if FNDECL was declared with the D4324 context-sensitive
+   'side_effect_free' trailing function-specifier.  Declaration-only: no
+   effect on the function's type or mangling.  */
+#define DECL_DECLARED_SIDE_EFFECT_FREE_P(NODE) \
+  (DECL_LANG_SPECIFIC (FUNCTION_DECL_CHECK (STRIP_TEMPLATE (NODE)))	\
+   ? LANG_DECL_FN_CHECK (STRIP_TEMPLATE (NODE))->side_effect_free_p	\
+   : false)
+#define SET_DECL_DECLARED_SIDE_EFFECT_FREE_P(NODE) \
+  (retrofit_lang_decl (FUNCTION_DECL_CHECK (STRIP_TEMPLATE (NODE))),	\
+   LANG_DECL_FN_CHECK (STRIP_TEMPLATE (NODE))->side_effect_free_p = true)
+#define CLEAR_DECL_DECLARED_SIDE_EFFECT_FREE_P(NODE) \
+  (retrofit_lang_decl (FUNCTION_DECL_CHECK (STRIP_TEMPLATE (NODE))),	\
+   LANG_DECL_FN_CHECK (STRIP_TEMPLATE (NODE))->side_effect_free_p = false)
+
+/* True if FNDECL may be called from side_effect_free code: declared
+   'side_effect_free' or 'conveyor' (conveyor is the stronger promise).  */
+#define DECL_SIDE_EFFECT_FREE_OR_CONVEYOR_P(NODE) \
+  (DECL_DECLARED_SIDE_EFFECT_FREE_P (NODE) || DECL_DECLARED_CONVEYOR_P (NODE))
 
 /* True if NODE's own contracts/calls might need the oa_* static-
    analysis walk -- see lang_decl_fn's own might_need_oa_scan_p for
@@ -7377,6 +7403,9 @@ struct cp_declarator {
 	 rather than bare 'conveyor'.  Meaningless unless conveyor_p is
 	 also true.  */
       bool conveyor_auto_p;
+      /* True if the D4324 context-sensitive 'side_effect_free' trailing
+	 function-specifier was present.  */
+      bool side_effect_free_p;
       /* True if the (axiom contracts) context-sensitive 'symbolic'
 	 trailing function-specifier was present.  */
       bool symbolic_p;

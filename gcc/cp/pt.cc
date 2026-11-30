@@ -3392,6 +3392,18 @@ check_explicit_specialization (tree declarator,
 		  inform (DECL_SOURCE_LOCATION (tmpl), "template declared here");
 		  return error_mark_node;
 		}
+	      /* Likewise 'side_effect_free'.  */
+	      if (DECL_FUNCTION_TEMPLATE_P (tmpl)
+		  && DECL_DECLARED_SIDE_EFFECT_FREE_P (decl)
+		  && !DECL_DECLARED_SIDE_EFFECT_FREE_P (inst))
+		{
+		  auto_diagnostic_group d;
+		  error ("%qs specified in explicit instantiation does not "
+			 "match the instantiated declaration",
+			 "side_effect_free");
+		  inform (DECL_SOURCE_LOCATION (tmpl), "template declared here");
+		  return error_mark_node;
+		}
 
 	      return inst;
 	    }

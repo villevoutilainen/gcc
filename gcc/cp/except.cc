@@ -642,7 +642,8 @@ build_throw (location_t loc, tree exp, tsubst_flags_t complain)
       else
 	{
 	  conveyor_rule_error_at (loc, "%<throw%>-expression not permitted in "
-				  "a conveyor function or predicate");
+				  "a %s function or predicate",
+				  restriction_level_name ());
 	  if (contract_condition_conveyor_p)
 	    return error_mark_node;
 	}

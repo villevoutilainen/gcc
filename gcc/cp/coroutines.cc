@@ -1569,7 +1569,8 @@ finish_co_await_expr (location_t kw, tree expr)
       else
 	{
 	  conveyor_rule_error_at (kw, "%<co_await%>-expression not permitted "
-				  "in a conveyor function or predicate");
+				  "in a %s function or predicate",
+				  restriction_level_name ());
 	  if (contract_condition_conveyor_p)
 	    return error_mark_node;
 	}

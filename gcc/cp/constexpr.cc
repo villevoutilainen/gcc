@@ -1141,6 +1141,12 @@ conveyor_pointee_through_const (tree e)
   return NULL_TREE;
 }
 
+/* True while check_conveyor_function_body walks a conveyor function, and
+   false for a side_effect_free one: the UB-avoidance rules (unsequenced
+   accesses, std::unreachable, every path returns) are conveyor's only.  */
+
+static bool conveyor_body_ub_rules_p;
+
 /* A conveyor function writes through const access -- a mutable member
    of a const object, what a pointer member of a const object points to,
    or through a const_cast -- only to an object that began its lifetime
@@ -1169,7 +1175,9 @@ conveyor_check_const_access_write (tree lval, location_t loc)
   else
     conveyor_rule_error_at (loc, "write to mutable member %qD of a const "
 			    "object that did not begin its lifetime in this "
-			    "conveyor function", TREE_OPERAND (m, 1));
+			    "%s function", TREE_OPERAND (m, 1),
+			    conveyor_body_ub_rules_p
+			    ? "conveyor" : "side_effect_free");
 }
 
 /* A cast that removes const from what a pointer or reference designates
@@ -1270,7 +1278,9 @@ check_conveyor_function_body_r (tree *tp, int *, void *)
 	      conveyor_rule_error_at (cp_expr_loc_or_input_loc (t),
 				      "cast removes %<const%> from %qE, which "
 				      "did not begin its lifetime in this "
-				      "conveyor function", shown);
+				      "%s function", shown,
+				      conveyor_body_ub_rules_p
+				      ? "conveyor" : "side_effect_free");
 	  }
       }
       break;
@@ -1310,6 +1320,8 @@ check_conveyor_function_body_r (tree *tp, int *, void *)
 					    TREE_OPERAND (pm, 1));
 		}
 	  }
+	if (!conveyor_body_ub_rules_p)
+	  break;
 	/* A lambda's body is checked as part of this function.  */
 	if (fn && LAMBDA_FUNCTION_P (fn))
 	  conveyor_check_unsequenced_in_lambdas (t);
@@ -1330,10 +1342,12 @@ check_conveyor_function_body_r (tree *tp, int *, void *)
     /* Every full expression with a side effect, which an unsequenced
        conflict needs (P4445 BUG-12).  */
     case CLEANUP_POINT_EXPR:
-      conveyor_check_unsequenced (TREE_OPERAND (t, 0));
+      if (conveyor_body_ub_rules_p)
+	conveyor_check_unsequenced (TREE_OPERAND (t, 0));
       break;
     case LAMBDA_EXPR:
-      conveyor_check_unsequenced_in_lambdas (t);
+      if (conveyor_body_ub_rules_p)
+	conveyor_check_unsequenced_in_lambdas (t);
       break;
 
     /* Explicit-initialization-of-locals is checked at the point of
@@ -1352,7 +1366,9 @@ check_conveyor_function_body_r (tree *tp, int *, void *)
 }
 
 /* D4324: check the syntactic conveyor-function restrictions over FUN's
-   body, if FUN was declared with the 'conveyor' function-specifier.
+   body, if FUN was declared with the 'conveyor' function-specifier, and
+   those of them that keep it free of side effects if it was declared
+   'side_effect_free'.
    Called from finish_function alongside maybe_save_constexpr_fundef,
    at the same pre-genericize timing.
 
@@ -1376,7 +1392,7 @@ check_conveyor_function_body (tree fun)
 {
   if (processing_template_decl)
     return;
-  if (!DECL_DECLARED_CONVEYOR_P (fun))
+  if (!DECL_SIDE_EFFECT_FREE_OR_CONVEYOR_P (fun))
     return;
   if (DECL_CLONED_FUNCTION_P (fun) && !DECL_DELETING_DESTRUCTOR_P (fun))
     return;
@@ -1390,10 +1406,13 @@ check_conveyor_function_body (tree fun)
   hash_set<tree> pset;
   hash_set<tree> returned_casts;
   auto rc = make_temp_override (conveyor_returned_casts, &returned_casts);
+  auto ub = make_temp_override (conveyor_body_ub_rules_p,
+				DECL_DECLARED_CONVEYOR_P (fun));
   cp_walk_tree (&body, check_conveyor_function_body_r, NULL, &pset);
 
   tree return_type = TREE_TYPE (TREE_TYPE (fun));
-  if (!VOID_TYPE_P (return_type)
+  if (conveyor_body_ub_rules_p
+      && !VOID_TYPE_P (return_type)
       && !DECL_CONSTRUCTOR_P (fun)
       && !DECL_DESTRUCTOR_P (fun)
       /* A return statement whose operand was erroneous was dropped

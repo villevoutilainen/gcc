@@ -3864,7 +3864,8 @@ finish_pseudo_destructor_expr (tree object, tree scope, tree destructor,
       else
 	{
 	  conveyor_rule_error_at (loc, "pseudo-destructor call not permitted "
-				  "in a conveyor function or predicate");
+				  "in a %s function or predicate",
+				  restriction_level_name ());
 	  if (contract_condition_conveyor_p)
 	    return error_mark_node;
 	}
@@ -5271,13 +5272,15 @@ finish_id_expression_1 (tree id_expression,
 	      if (DECL_THREAD_LOCAL_P (decl))
 		conveyor_rule_error_at (input_location, "use of "
 					"%<thread_local%> variable %qD not "
-					"permitted in a conveyor function or "
-					"predicate", decl);
+					"permitted in a %s function or "
+					"predicate", decl,
+					restriction_level_name ());
 	      else
 		conveyor_rule_error_at (input_location, "use of non-const "
 					"variable %qD with static storage "
 					"duration not permitted in a "
-					"conveyor function or predicate", decl);
+					"%s function or predicate", decl,
+					restriction_level_name ());
 	      if (contract_condition_conveyor_p)
 		return error_mark_node;
 	    }

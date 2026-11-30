@@ -11301,7 +11301,7 @@ build_over_call (struct z_candidate *cand, int flags, tsubst_flags_t complain)
 	 undefined behavior: evaluated code calling one gets true, or the
 	 recorded fact under -fcontract-symbolic-runtime-checks
 	 (contract_symbolic_call_value).  */
-      if (!conveyor_builtin_allowed_p (fn) && !DECL_DECLARED_CONVEYOR_P (fn)
+      if (!conveyor_builtin_allowed_p (fn) && !restricted_callee_ok_p (fn)
 	       && !DECL_DECLARED_SYMBOLIC_P (fn)
 	       && !is_object_address_fndecl_p (fn)
 	       && !is_std_unreachable_fndecl_p (fn)
@@ -11311,11 +11311,7 @@ build_over_call (struct z_candidate *cand, int flags, tsubst_flags_t complain)
 	    note_conveyor_auto_violation ();
 	  else
 	    {
-	      if (conveyor_rule_error_at (input_location, "call to %qD, which "
-					  "is not declared %<conveyor%>, not "
-					  "permitted in a conveyor function or "
-					  "predicate", fn))
-		inform (DECL_SOURCE_LOCATION (fn), "%qD declared here", fn);
+	      restricted_callee_error (fn);
 	      if (contract_condition_conveyor_p)
 		return error_mark_node;
 	    }

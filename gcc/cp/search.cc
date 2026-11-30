@@ -2219,6 +2219,19 @@ check_final_overrider (tree overrider, tree basefn)
 	      "overridden function is %qD", basefn);
       return 0;
     }
+  /* Likewise a side_effect_free virtual function may only be overridden
+     by a side_effect_free or conveyor function.  */
+  if (DECL_DECLARED_SIDE_EFFECT_FREE_P (basefn)
+      && !DECL_SIDE_EFFECT_FREE_OR_CONVEYOR_P (overrider))
+    {
+      auto_diagnostic_group d;
+      error ("%q+D overriding %<side_effect_free%> virtual function must "
+	     "itself be declared %<side_effect_free%> or %<conveyor%>",
+	     overrider);
+      inform (DECL_SOURCE_LOCATION (basefn),
+	      "overridden function is %qD", basefn);
+      return 0;
+    }
   return 1;
 }
 

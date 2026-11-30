@@ -761,31 +761,50 @@ has_active_postconditions (tree fndecl, contract_check_side side)
    postconditions checked on the definition side, or a caller-side check
    of a callee's contract made from a conveyor function or predicate --
    must be a conveyor check: its control object must be conveyor for
-   that use, SIDE.  Whether it is ignored makes no difference; the code
-   would be a hole in the conveyor promise whenever it isn't, and whether
-   a program is well-formed doesn't depend on that.  A caller-side check
-   in an ordinary caller can be anything.  */
+   that use, SIDE.  Likewise one that becomes part of a side_effect_free
+   function's code must be a side_effect_free or conveyor check.
+   Whether it is ignored makes no difference; the code would be a hole in
+   the promise whenever it isn't, and whether a program is well-formed
+   doesn't depend on that.  A caller-side check in an ordinary caller can
+   be anything.  */
 
-static bool
-conveyor_contract_check_ok_p (tree contract, contract_check_side side,
-			      tree fn)
+/* The restriction level CONTRACT's check on SIDE meets.  FN is the
+   function CONTRACT belongs to.  */
+
+static restriction_level
+contract_check_level (tree contract, contract_check_side side, tree fn)
 {
   contract_config_scope ccs (contract, fn, -2, side);
   tree ctrl = CONTRACT_CONTROL_OBJECT (contract);
   if (ctrl == error_mark_node)
-    return true;
-  return ctrl && contract_control_conveyor_like (ctrl, side, fn);
+    return restriction_level::conveyor;
+  if (ctrl && contract_control_conveyor_like (ctrl, side, fn))
+    return restriction_level::conveyor;
+  return restriction_level::none;
+}
+
+/* The restriction level of the code of function FN.  */
+
+static restriction_level
+fn_restriction_level (tree fn)
+{
+  if (DECL_DECLARED_CONVEYOR_P (fn))
+    return restriction_level::conveyor;
+  if (DECL_DECLARED_SIDE_EFFECT_FREE_P (fn))
+    return restriction_level::side_effect_free;
+  return restriction_level::none;
 }
 
 /* Diagnose CONTRACT, a check on SIDE that is part of the code of a
-   conveyor function or predicate, unless it is a conveyor check.  FN is
-   the function CONTRACT belongs to.  */
+   function or predicate restricted to level NEED, unless it meets that
+   level.  FN is the function CONTRACT belongs to.  */
 
 static void
 conveyor_check_contract_check (tree contract, contract_check_side side,
-			       tree fn)
+			       tree fn, restriction_level need)
 {
-  if (conveyor_contract_check_ok_p (contract, side, fn))
+  if (need == restriction_level::none
+      || contract_check_level (contract, side, fn) >= need)
     return;
   if (conveyor_auto_probing_p ())
     {
@@ -794,6 +813,53 @@ conveyor_check_contract_check (tree contract, contract_check_side side,
     }
   location_t loc = EXPR_LOC_OR_LOC (contract, input_location);
   bool reported;
+  if (need == restriction_level::side_effect_free)
+    {
+      if (TREE_CODE (contract) == ASSERTION_STMT)
+	reported = conveyor_rule_error_at (loc, "%<contract_assert%> in "
+					   "side_effect_free function %qD "
+					   "does not have a side_effect_free "
+					   "or conveyor control object", fn);
+      else if (side == ccs_definition)
+	reported = conveyor_rule_error_at (loc, POSTCONDITION_P (contract)
+					   ? G_("postcondition of "
+						"side_effect_free function %qD "
+						"is checked in its definition "
+						"but does not have a "
+						"side_effect_free or conveyor "
+						"control object")
+					   : G_("precondition of "
+						"side_effect_free function %qD "
+						"is checked in its definition "
+						"but does not have a "
+						"side_effect_free or conveyor "
+						"control object"), fn);
+      else
+	{
+	  reported = conveyor_rule_error_at (input_location,
+					     POSTCONDITION_P (contract)
+					     ? G_("postcondition of %qD is "
+						  "checked by its caller, a "
+						  "side_effect_free function "
+						  "or predicate, but does not "
+						  "have a side_effect_free or "
+						  "conveyor control object")
+					     : G_("precondition of %qD is "
+						  "checked by its caller, a "
+						  "side_effect_free function "
+						  "or predicate, but does not "
+						  "have a side_effect_free or "
+						  "conveyor control object"), fn);
+	  if (reported)
+	    inform (loc, "declared here");
+	}
+      if (reported)
+	inform (loc, "a contract check that is part of the code of a "
+		"side_effect_free function or predicate must be a "
+		"side_effect_free or conveyor check, whether or not it is "
+		"ignored");
+      return;
+    }
   if (TREE_CODE (contract) == ASSERTION_STMT)
     reported = conveyor_rule_error_at (loc, "%<contract_assert%> in "
 				       "conveyor function %qD does not have "
@@ -841,7 +907,8 @@ conveyor_check_definition_contracts (tree fn)
   for (tree contract : fn_contracts (fn))
     if (!CONTRACT_CONDITION_DEFERRED_P (contract)
 	&& contract_runs_on_side (contract, ccs_definition, fn))
-      conveyor_check_contract_check (contract, ccs_definition, fn);
+      conveyor_check_contract_check (contract, ccs_definition, fn,
+				     fn_restriction_level (fn));
 }
 
 /* See contracts.h.  */
@@ -850,7 +917,8 @@ void
 conveyor_check_body_assertion (tree assertion, tree fn)
 {
   if (flag_contracts)
-    conveyor_check_contract_check (assertion, ccs_not_applicable, fn);
+    conveyor_check_contract_check (assertion, ccs_not_applicable, fn,
+				   fn_restriction_level (fn));
 }
 
 /* Return true if any contract in CONTRACTS is not yet parsed.  */
@@ -1280,7 +1348,8 @@ tree conveyor_auto_probe_decl;
    point-of-construction checks alongside it): conveyor in the body of a
    function declared with the 'conveyor' function-specifier, or while
    parsing/substituting a contract condition whose control object says
-   is_conveyor() == true; none otherwise.  Note this deliberately does
+   is_conveyor() == true; side_effect_free in the body of a function
+   declared 'side_effect_free'; none otherwise.  Note this deliberately does
    NOT cover a contract control object's own operator(): only the
    condition itself is ever checked against conveyor rules.  Callers ask
    side_effect_restrictions_active_p or ub_restrictions_active_p
@@ -1331,7 +1400,46 @@ restriction_level_now ()
   if (current_function_decl
       && DECL_DECLARED_CONVEYOR_P (current_function_decl))
     return restriction_level::conveyor;
+  if (current_function_decl
+      && DECL_DECLARED_SIDE_EFFECT_FREE_P (current_function_decl))
+    return restriction_level::side_effect_free;
   return restriction_level::none;
+}
+
+/* See contracts.h.  */
+
+bool
+restricted_callee_ok_p (tree fn)
+{
+  return (ub_restrictions_active_p ()
+	  ? DECL_DECLARED_CONVEYOR_P (fn)
+	  : DECL_SIDE_EFFECT_FREE_OR_CONVEYOR_P (fn));
+}
+
+/* See contracts.h.  */
+
+void
+restricted_callee_error (tree fn)
+{
+  auto_diagnostic_group d;
+  bool reported;
+  if (ub_restrictions_active_p ())
+    reported = conveyor_rule_error_at (input_location, "call to %qD, which "
+				       "is not declared %<conveyor%>, not "
+				       "permitted in a conveyor function or "
+				       "predicate", fn);
+  else
+    reported = conveyor_rule_error_at (input_location, "call to %qD, which "
+				       "is not declared %<side_effect_free%> "
+				       "or %<conveyor%>, not permitted in a "
+				       "side_effect_free function or "
+				       "predicate", fn);
+  if (!reported)
+    return;
+  inform (DECL_SOURCE_LOCATION (fn), "%qD declared here", fn);
+  if (DECL_DECLARED_SIDE_EFFECT_FREE_P (fn))
+    inform (DECL_SOURCE_LOCATION (fn), "a %<side_effect_free%> function "
+	    "carries no guarantee that it is free of undefined behavior");
 }
 
 /* See contracts.h.  */
@@ -4033,13 +4141,15 @@ maybe_contract_wrap_call (tree fndecl, tree call)
        : contract_config_caller_mask_for (current_function_decl,
 					  cp_expr_loc_or_input_loc (call)));
 
-  /* A check made by a conveyor caller is part of its code, so it must be
-     a conveyor check, ignored or not (conveyor_check_contract_check).  */
+  /* A check made by a conveyor or side_effect_free caller is part of its
+     code, so it must meet the caller's level, ignored or not
+     (conveyor_check_contract_check).  */
   if (side_effect_restrictions_active_p ())
     for (tree contract : fn_contracts (fndecl))
       if (!CONTRACT_CONDITION_DEFERRED_P (contract)
 	  && contract_runs_on_side (contract, ccs_wrapper, fndecl))
-	conveyor_check_contract_check (contract, ccs_wrapper, fndecl);
+	conveyor_check_contract_check (contract, ccs_wrapper, fndecl,
+				       restriction_level_now ());
 
   bool do_pre = has_active_preconditions (fndecl, ccs_wrapper);
   bool do_post = has_active_postconditions (fndecl, ccs_wrapper);

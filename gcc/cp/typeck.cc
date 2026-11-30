@@ -3230,8 +3230,8 @@ lookup_destructor (tree object, tree scope, tree dtor_name,
       else
 	{
 	  conveyor_rule_error_at (input_location, "explicit destructor call "
-				  "not permitted in a conveyor function or "
-				  "predicate");
+				  "not permitted in a %s function or "
+				  "predicate", restriction_level_name ());
 	  if (contract_condition_conveyor_p)
 	    return error_mark_node;
 	}
@@ -4816,14 +4816,15 @@ cp_build_function_call_vec (tree function, vec<tree, va_gc> **params,
 	    {
 	      conveyor_rule_error_at (input_location, "call through a "
 				      "function pointer or pointer to member "
-				      "function not permitted in a conveyor "
-				      "function or predicate");
+				      "function not permitted in a %s "
+				      "function or predicate",
+				      restriction_level_name ());
 	      if (contract_condition_conveyor_p)
 		return error_mark_node;
 	    }
 	  cvs.violated ();
 	}
-      else if (!fndecl_built_in_p (fndecl) && !DECL_DECLARED_CONVEYOR_P (fndecl)
+      else if (!fndecl_built_in_p (fndecl) && !restricted_callee_ok_p (fndecl)
 	       && !DECL_DECLARED_SYMBOLIC_P (fndecl)
 	       && !is_object_address_fndecl_p (fndecl)
 	       && !is_std_unreachable_fndecl_p (fndecl))
@@ -4832,11 +4833,7 @@ cp_build_function_call_vec (tree function, vec<tree, va_gc> **params,
 	    note_conveyor_auto_violation ();
 	  else
 	    {
-	      if (conveyor_rule_error_at (input_location, "call to %qD, which "
-					  "is not declared %<conveyor%>, not "
-					  "permitted in a conveyor function or "
-					  "predicate", fndecl))
-		inform (DECL_SOURCE_LOCATION (fndecl), "%qD declared here", fndecl);
+	      restricted_callee_error (fndecl);
 	      if (contract_condition_conveyor_p)
 		return error_mark_node;
 	    }
@@ -9728,6 +9725,11 @@ build_reinterpret_cast (location_t loc, tree type, tree expr,
   if (type == error_mark_node || expr == error_mark_node)
     return error_mark_node;
 
+  /* D4324: a conveyor function or predicate may not reinterpret_cast at
+     all, the cast being how type-punning UB is written.  A
+     side_effect_free one may cast between pointers, but not an integer
+     to a pointer: that forges access to state nobody passed in, which
+     pointer-to-integer-to-pointer would launder.  */
   conveyor_violation_scope cvs;
   if (ub_restrictions_active_p ())
     {
@@ -9740,6 +9742,17 @@ build_reinterpret_cast (location_t loc, tree type, tree expr,
 	  if (contract_condition_conveyor_p)
 	    return error_mark_node;
 	}
+      cvs.violated ();
+    }
+  else if (side_effect_restrictions_active_p ()
+	   && TYPE_PTR_P (type)
+	   && TREE_TYPE (expr)
+	   && INTEGRAL_OR_ENUMERATION_TYPE_P (TREE_TYPE (expr)))
+    {
+      conveyor_rule_error_at (loc, "%<reinterpret_cast%> from integer type "
+			      "%qT to pointer type %qT not permitted in a "
+			      "side_effect_free function or predicate",
+			      TREE_TYPE (expr), type);
       cvs.violated ();
     }
 

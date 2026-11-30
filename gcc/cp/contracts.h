@@ -1089,14 +1089,15 @@ extern bool contract_condition_conveyor_p;
 
 /* How strongly the code being built right now is restricted (see
    contracts.cc for the exact conditions).  A conveyor context is also
-   restricted at every weaker level.  Nothing is side_effect_free yet.  */
+   restricted at every weaker level.  */
 enum class restriction_level { none, side_effect_free, conveyor };
 extern restriction_level restriction_level_now		(void);
 
 /* True if the rules that keep code free of side effects apply right now:
    callees, indirect calls, static-storage and thread_local variables,
    throw, new/delete, co_await, destructor calls, writes through const
-   access, the contract checks in the code.  */
+   access, the contract checks in the code, integer-to-pointer
+   reinterpret_cast.  */
 inline bool
 side_effect_restrictions_active_p ()
 {
@@ -1252,12 +1253,33 @@ extern tree conveyor_auto_probe_decl;
    violation found now only means the specialization being deduced isn't
    conveyor.  Not in a conveyor contract condition: its conveyor flavor
    comes from its control object, not from the deduction, so a violation
-   in it is an error even while the function is being deduced.  */
+   in it is an error even while the function is being deduced.  Nor in a
+   side_effect_free function (a lambda in the deduced body): it is
+   side_effect_free by declaration, not by deduction.  */
 inline bool
 conveyor_auto_probing_p (void)
 {
   return conveyor_auto_probe_violation_p != nullptr
-	 && !contract_condition_conveyor_p;
+	 && !contract_condition_conveyor_p
+	 && restriction_level_now () != restriction_level::side_effect_free;
+}
+
+/* True if FN may be called from the restricted code being built now: a
+   conveyor context calls only conveyor functions, a side_effect_free one
+   side_effect_free or conveyor functions.  The exemptions (builtins,
+   symbolic functions, ...) are the caller's.  */
+extern bool restricted_callee_ok_p (tree);
+
+/* Report a call to FN, which restricted_callee_ok_p rejected.  */
+extern void restricted_callee_error (tree);
+
+/* The name of the restriction in force, for diagnostics: "conveyor" or
+   "side_effect_free", as in "not permitted in a %s function or
+   predicate".  */
+inline const char *
+restriction_level_name (void)
+{
+  return ub_restrictions_active_p () ? "conveyor" : "side_effect_free";
 }
 
 /* Record that the active conveyor(auto) probe found a violation.

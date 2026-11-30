@@ -6177,6 +6177,7 @@ trees_out::lang_decl_bools (tree t, bits_out& bits)
       WB ((lang->u.fn.contract_helper >> 0) & 1);
       WB ((lang->u.fn.contract_helper >> 1) & 1);
       WB (lang->u.fn.conveyor_p);
+      WB (lang->u.fn.side_effect_free_p);
       WB (lang->u.fn.symbolic_p);
       WB (lang->u.fn.conveyor_auto_p);
       WB (lang->u.fn.conveyor_auto_resolved_p);
@@ -6269,6 +6270,7 @@ trees_in::lang_decl_bools (tree t, bits_in& bits)
 	lang->u.fn.contract_helper = (lang_contract_helper) v;
       }
       RB (lang->u.fn.conveyor_p);
+      RB (lang->u.fn.side_effect_free_p);
       RB (lang->u.fn.symbolic_p);
       RB (lang->u.fn.conveyor_auto_p);
       RB (lang->u.fn.conveyor_auto_resolved_p);
