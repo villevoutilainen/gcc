@@ -4123,7 +4123,7 @@ build_new (location_t loc, vec<tree, va_gc> **placement, tree type,
   if (side_effect_restrictions_active_p ())
     {
       if (conveyor_auto_probing_p ())
-	note_conveyor_auto_violation ();
+	note_conveyor_auto_violation (restriction_level::side_effect_free);
       else
 	{
 	  conveyor_rule_error_at (loc, "%<new%>-expression not permitted in a "

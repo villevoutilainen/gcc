@@ -1565,7 +1565,7 @@ finish_co_await_expr (location_t kw, tree expr)
   if (side_effect_restrictions_active_p ())
     {
       if (conveyor_auto_probing_p ())
-	note_conveyor_auto_violation ();
+	note_conveyor_auto_violation (restriction_level::side_effect_free);
       else
 	{
 	  conveyor_rule_error_at (kw, "%<co_await%>-expression not permitted "

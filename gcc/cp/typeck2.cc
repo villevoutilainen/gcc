@@ -1346,7 +1346,7 @@ check_narrowing (tree type, tree init, tsubst_flags_t complain,
       if (ub_restrictions_active_p ())
 	{
 	  if (conveyor_auto_probing_p ())
-	    note_conveyor_auto_violation ();
+	    note_conveyor_auto_violation (restriction_level::conveyor);
 	  else
 	    {
 	      if (complain & tf_error)

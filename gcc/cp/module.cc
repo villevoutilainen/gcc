@@ -3082,7 +3082,7 @@ private:
   tree tpl_parms (unsigned &tpl_levels);
   bool tpl_parms_fini (tree decl, unsigned tpl_levels);
   bool tpl_header (tree decl, unsigned *tpl_levels);
-  int fn_parms_init (tree, unsigned * = nullptr);
+  int fn_parms_init (tree, unsigned * = nullptr, unsigned * = nullptr);
   void fn_parms_fini (int tag, tree fn, tree existing, bool has_defn);
   unsigned add_indirect_tpl_parms (tree);
 public:
@@ -6726,9 +6726,13 @@ trees_out::core_vals (tree t)
       /* Contracts on a function pointer member (P4426).  */
       write_object_contract_specifiers (t);
       /* Whether its default member initializer violates the conveyor
-	 rules (P4423): found when it was built, in this TU.  */
+	 rules (P4423), and whether one against side effects: found when it
+	 was built, in this TU.  0, 1 or 2.  */
       if (streaming_p ())
-	u (flag_contracts && conveyor_nsdmi_violates_p (t));
+	u (!flag_contracts ? 0
+	   : conveyor_nsdmi_violates_p (t, restriction_level::side_effect_free)
+	   ? 2
+	   : conveyor_nsdmi_violates_p (t, restriction_level::conveyor));
       WT (t->field_decl.offset);
       WT (t->field_decl.bit_field_type);
       {
@@ -7360,8 +7364,8 @@ trees_in::core_vals (tree t)
 
     case FIELD_DECL:
       read_object_contract_specifiers (t);
-      if (u ())
-	conveyor_note_imported_nsdmi_violation (t);
+      if (unsigned v = u ())
+	conveyor_note_imported_nsdmi_violation (t, v == 2);
       RT (t->field_decl.offset);
       RT (t->field_decl.bit_field_type);
       RT (t->field_decl.qualifier);
@@ -8929,9 +8933,10 @@ trees_in::decl_value ()
   if (decl != inner)
     if (!tpl_header (decl, &tpl_levels))
       goto bail;
-  unsigned defarg_violations = 0;
+  unsigned defarg_violations = 0, defarg_side_effects = 0;
   if (TREE_CODE (inner) == FUNCTION_DECL)
-    parm_tag = fn_parms_init (inner, &defarg_violations);
+    parm_tag = fn_parms_init (inner, &defarg_violations,
+			      &defarg_side_effects);
 
   tree existing = key_mergeable (tag, mk, decl, inner, type, container,
 				 is_attached, temploid_friend);
@@ -9002,7 +9007,8 @@ trees_in::decl_value ()
 	if (TREE_PURPOSE (a))
 	  {
 	    if (defarg_violations & (1u << i))
-	      conveyor_note_imported_default_arg_violation (TREE_PURPOSE (a));
+	      conveyor_note_imported_default_arg_violation
+		(TREE_PURPOSE (a), defarg_side_effects & (1u << i));
 	    i++;
 	  }
     }
@@ -11528,8 +11534,13 @@ trees_out::fn_parms_init (tree fn)
       u (n);
       for (tree a = TYPE_ARG_TYPES (TREE_TYPE (fn)); a; a = TREE_CHAIN (a))
 	if (TREE_PURPOSE (a))
-	  u (flag_contracts
-	     && conveyor_default_arg_violates_p (TREE_PURPOSE (a)));
+	  /* 0, 1, or 2 if it violates a rule against side effects.  */
+	  u (!flag_contracts ? 0
+	     : conveyor_default_arg_violates_p (TREE_PURPOSE (a),
+						restriction_level::
+						side_effect_free) ? 2
+	     : conveyor_default_arg_violates_p (TREE_PURPOSE (a),
+						restriction_level::conveyor));
     }
 
   /* Write a reference to contracts pre/post functions, if any, to avoid
@@ -11541,7 +11552,8 @@ trees_out::fn_parms_init (tree fn)
 /* Build skeleton parm nodes, read their flags, type & parm indices.  */
 
 int
-trees_in::fn_parms_init (tree fn, unsigned *defarg_violations)
+trees_in::fn_parms_init (tree fn, unsigned *defarg_violations,
+			 unsigned *defarg_side_effects)
 {
   int base_tag = ~(int)back_refs.length ();
 
@@ -11590,12 +11602,19 @@ trees_in::fn_parms_init (tree fn, unsigned *defarg_violations)
      read yet, so the caller applies them (apply_default_arg_violations),
      the first 32.  */
   {
-    unsigned n = u (), mask = 0;
+    unsigned n = u (), mask = 0, se_mask = 0;
     for (unsigned i = 0; i < n; i++)
-      if (u () && i < 32)
-	mask |= 1u << i;
+      if (unsigned v = u ())
+	if (i < 32)
+	  {
+	    mask |= 1u << i;
+	    if (v == 2)
+	      se_mask |= 1u << i;
+	  }
     if (defarg_violations)
       *defarg_violations = mask;
+    if (defarg_side_effects)
+      *defarg_side_effects = se_mask;
   }
   if (contracts && !get_fn_contract_specifiers (fn))
     set_imported_fn_contract_specifiers (fn, contracts);

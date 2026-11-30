@@ -3226,7 +3226,7 @@ lookup_destructor (tree object, tree scope, tree dtor_name,
   if (side_effect_restrictions_active_p ())
     {
       if (conveyor_auto_probing_p ())
-	note_conveyor_auto_violation ();
+	note_conveyor_auto_violation (restriction_level::side_effect_free);
       else
 	{
 	  conveyor_rule_error_at (input_location, "explicit destructor call "
@@ -4811,7 +4811,7 @@ cp_build_function_call_vec (tree function, vec<tree, va_gc> **params,
       if (!fndecl)
 	{
 	  if (conveyor_auto_probing_p ())
-	    note_conveyor_auto_violation ();
+	    note_conveyor_auto_violation (restriction_level::side_effect_free);
 	  else
 	    {
 	      conveyor_rule_error_at (input_location, "call through a "
@@ -4830,7 +4830,7 @@ cp_build_function_call_vec (tree function, vec<tree, va_gc> **params,
 	       && !is_std_unreachable_fndecl_p (fndecl))
 	{
 	  if (conveyor_auto_probing_p ())
-	    note_conveyor_auto_violation ();
+	    note_conveyor_auto_violation (restriction_level::side_effect_free);
 	  else
 	    {
 	      restricted_callee_error (fndecl);
@@ -5611,7 +5611,7 @@ conveyor_check_constant_shift_count (location_t loc, tree count, tree type,
   if (tree_int_cst_sgn (count) >= 0 && compare_tree_int (count, prec) < 0)
     return;
   if (conveyor_auto_probing_p ())
-    note_conveyor_auto_violation ();
+    note_conveyor_auto_violation (restriction_level::conveyor);
   else
     conveyor_rule_error_at (loc, "shift count %qE not provably non-negative "
 			    "and less than %u in a conveyor function",
@@ -6601,7 +6601,7 @@ cp_build_binary_op (const op_location_t &location,
 	  && ub_restrictions_active_p ())
 	{
 	  if (conveyor_auto_probing_p ())
-	    note_conveyor_auto_violation ();
+	    note_conveyor_auto_violation (restriction_level::conveyor);
 	  else
 	    {
 	      conveyor_rule_error_at (location, "pointer relational comparison "
@@ -9048,7 +9048,7 @@ build_static_cast_1 (location_t loc, tree type, tree expr, bool c_cast_p,
 	  && !same_type_ignoring_top_level_qualifiers_p (intype, TREE_TYPE (type)))
 	{
 	  if (conveyor_auto_probing_p ())
-	    note_conveyor_auto_violation ();
+	    note_conveyor_auto_violation (restriction_level::conveyor);
 	  else
 	    {
 	      conveyor_rule_error_at (loc, "%<static_cast%> performing a "
@@ -9272,7 +9272,7 @@ build_static_cast_1 (location_t loc, tree type, tree expr, bool c_cast_p,
 	  && !same_type_ignoring_top_level_qualifiers_p (intype, type))
 	{
 	  if (conveyor_auto_probing_p ())
-	    note_conveyor_auto_violation ();
+	    note_conveyor_auto_violation (restriction_level::conveyor);
 	  else
 	    {
 	      conveyor_rule_error_at (loc, "%<static_cast%> performing a "
@@ -9731,10 +9731,15 @@ build_reinterpret_cast (location_t loc, tree type, tree expr,
      to a pointer: that forges access to state nobody passed in, which
      pointer-to-integer-to-pointer would launder.  */
   conveyor_violation_scope cvs;
+  bool int_to_ptr = (TYPE_PTR_P (type)
+		     && TREE_TYPE (expr)
+		     && INTEGRAL_OR_ENUMERATION_TYPE_P (TREE_TYPE (expr)));
   if (ub_restrictions_active_p ())
     {
       if (conveyor_auto_probing_p ())
-	note_conveyor_auto_violation ();
+	note_conveyor_auto_violation (int_to_ptr
+				      ? restriction_level::side_effect_free
+				      : restriction_level::conveyor);
       else
 	{
 	  conveyor_rule_error_at (loc, "%<reinterpret_cast%> not permitted in "
@@ -9744,10 +9749,7 @@ build_reinterpret_cast (location_t loc, tree type, tree expr,
 	}
       cvs.violated ();
     }
-  else if (side_effect_restrictions_active_p ()
-	   && TYPE_PTR_P (type)
-	   && TREE_TYPE (expr)
-	   && INTEGRAL_OR_ENUMERATION_TYPE_P (TREE_TYPE (expr)))
+  else if (int_to_ptr && side_effect_restrictions_active_p ())
     {
       conveyor_rule_error_at (loc, "%<reinterpret_cast%> from integer type "
 			      "%qT to pointer type %qT not permitted in a "

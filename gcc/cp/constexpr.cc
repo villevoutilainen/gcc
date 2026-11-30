@@ -1161,7 +1161,7 @@ conveyor_check_const_access_write (tree lval, location_t loc)
   if (tree pm = conveyor_pointee_through_const (lval))
     {
       if (conveyor_auto_probing_p ())
-	note_conveyor_auto_violation ();
+	note_conveyor_auto_violation (restriction_level::side_effect_free);
       else
 	conveyor_rule_error_at (loc, "write through pointer member %qD of a "
 				"const object", TREE_OPERAND (pm, 1));
@@ -1171,7 +1171,7 @@ conveyor_check_const_access_write (tree lval, location_t loc)
   if (!m || conveyor_owned_object_p (m))
     return;
   if (conveyor_auto_probing_p ())
-    note_conveyor_auto_violation ();
+    note_conveyor_auto_violation (restriction_level::side_effect_free);
   else
     conveyor_rule_error_at (loc, "write to mutable member %qD of a const "
 			    "object that did not begin its lifetime in this "
@@ -1273,7 +1273,7 @@ check_conveyor_function_body_r (tree *tp, int *, void *)
 	    if (TREE_CODE (shown) == ADDR_EXPR)
 	      shown = TREE_OPERAND (shown, 0);
 	    if (conveyor_auto_probing_p ())
-	      note_conveyor_auto_violation ();
+	      note_conveyor_auto_violation (restriction_level::side_effect_free);
 	    else
 	      conveyor_rule_error_at (cp_expr_loc_or_input_loc (t),
 				      "cast removes %<const%> from %qE, which "
@@ -1312,7 +1312,7 @@ check_conveyor_function_body_r (tree *tp, int *, void *)
 	      if (tree pm = conveyor_pointer_member_through_const (a))
 		{
 		  if (conveyor_auto_probing_p ())
-		    note_conveyor_auto_violation ();
+		    note_conveyor_auto_violation (restriction_level::side_effect_free);
 		  else
 		    conveyor_rule_error_at (cp_expr_loc_or_input_loc (t),
 					    "pointer member %qD of a const "
@@ -1330,7 +1330,7 @@ check_conveyor_function_body_r (tree *tp, int *, void *)
 	    && decl_in_std_namespace_p (fn))
 	  {
 	    if (conveyor_auto_probing_p ())
-	      note_conveyor_auto_violation ();
+	      note_conveyor_auto_violation (restriction_level::conveyor);
 	    else
 	      conveyor_rule_error_at (EXPR_LOCATION (t), "%<std::unreachable%> "
 				      "not permitted in a conveyor function "
@@ -1422,7 +1422,7 @@ check_conveyor_function_body (tree fun)
       && !oa_stmt_terminates_p (body))
     {
       if (conveyor_auto_probing_p ())
-	note_conveyor_auto_violation ();
+	note_conveyor_auto_violation (restriction_level::conveyor);
       else
 	{
 	  /* Every path must end in a return: conditions that together

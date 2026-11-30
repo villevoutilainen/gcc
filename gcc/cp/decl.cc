@@ -9947,7 +9947,7 @@ cp_finish_decl (tree decl, tree init, bool init_const_expr_p,
       && !TREE_STATIC (decl) && !DECL_EXTERNAL (decl))
     {
       if (conveyor_auto_probing_p ())
-	note_conveyor_auto_violation ();
+	note_conveyor_auto_violation (restriction_level::conveyor);
       else
 	conveyor_rule_error_at (DECL_SOURCE_LOCATION (decl), "local variable "
 				"%qD not explicitly initialized in a "

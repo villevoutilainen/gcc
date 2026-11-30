@@ -803,12 +803,17 @@ static void
 conveyor_check_contract_check (tree contract, contract_check_side side,
 			       tree fn, restriction_level need)
 {
-  if (need == restriction_level::none
-      || contract_check_level (contract, side, fn) >= need)
+  restriction_level have = contract_check_level (contract, side, fn);
+  if (need == restriction_level::none || have >= need)
     return;
   if (conveyor_auto_probing_p ())
     {
-      note_conveyor_auto_violation ();
+      /* A check that isn't even side_effect_free breaks a rule against
+	 side effects; a side_effect_free one in conveyor code, only
+	 conveyor's own.  */
+      note_conveyor_auto_violation (have < restriction_level::side_effect_free
+				    ? restriction_level::side_effect_free
+				    : restriction_level::conveyor);
       return;
     }
   location_t loc = EXPR_LOC_OR_LOC (contract, input_location);
@@ -1229,6 +1234,9 @@ bool suppress_conveyor_restrictions_for_deleting_dtor_p = false;
 bool *conveyor_auto_probe_violation_p = nullptr;
 
 /* See contracts.h.  */
+bool *conveyor_auto_probe_side_effect_p = nullptr;
+
+/* See contracts.h.  */
 int conveyor_errorcount;
 
 /* See contracts.h.  */
@@ -1453,6 +1461,12 @@ static GTY(()) hash_set<tree> *conveyor_nsdmi_violating_uids;
 /* The default arguments, as built, that violate the conveyor rules.  */
 static GTY(()) hash_set<tree> *conveyor_violating_default_args;
 
+/* The members and default arguments among those above that violate a
+   rule against side effects, which applies to a side_effect_free user
+   too.  */
+static GTY(()) hash_set<tree> *conveyor_nsdmi_side_effect_uids;
+static GTY(()) hash_set<tree> *conveyor_side_effect_default_args;
+
 /* Start building an initializer or default argument under a probe of the
    conveyor rules; only with control objects, where conveyor functions
    exist, and not for a template's own: its instantiations are probed.  */
@@ -1461,7 +1475,8 @@ conveyor_spliced_probe::conveyor_spliced_probe ()
   : saved_p (conveyor_spliced_probe_p),
     saved_function (conveyor_spliced_probe_function),
     probe (&violation, flag_contract_control_objects
-		       && !processing_template_decl)
+		       && !processing_template_decl, NULL_TREE,
+	   &side_effect_violation)
 {
   if (probe.active)
     {
@@ -1524,9 +1539,8 @@ conveyor_finish_nsdmi_probe (tree field, const conveyor_spliced_probe &probe)
 {
   if (!probe.violated ())
     return;
-  if (!conveyor_nsdmi_violating_uids)
-    conveyor_nsdmi_violating_uids = hash_set<tree>::create_ggc (8);
-  conveyor_nsdmi_violating_uids->add (field);
+  conveyor_note_imported_nsdmi_violation (field,
+					  probe.side_effect_violated ());
 
   /* A class's default member initializers are parsed only once it is
      complete, after its defaulted constructors were found conveyor
@@ -1554,14 +1568,17 @@ conveyor_finish_nsdmi_probe (tree field, const conveyor_spliced_probe &probe)
       }
 }
 
-/* True if FIELD's default member initializer violates the conveyor
-   rules.  */
+/* True if FIELD's default member initializer violates the rules of
+   restriction level LEVEL: conveyor's (any of them), or
+   side_effect_free's (those against side effects).  */
 
 bool
-conveyor_nsdmi_violates_p (tree field)
+conveyor_nsdmi_violates_p (tree field, restriction_level level)
 {
-  return (conveyor_nsdmi_violating_uids
-	  && conveyor_nsdmi_violating_uids->contains (field));
+  hash_set<tree> *set = (level == restriction_level::side_effect_free
+			 ? conveyor_nsdmi_side_effect_uids
+			 : conveyor_nsdmi_violating_uids);
+  return set && set->contains (field);
 }
 
 /* FIELD, read from a module, has a default member initializer that
@@ -1570,32 +1587,47 @@ conveyor_nsdmi_violates_p (tree field)
    them).  */
 
 void
-conveyor_note_imported_nsdmi_violation (tree field)
+conveyor_note_imported_nsdmi_violation (tree field, bool side_effect)
 {
   if (!conveyor_nsdmi_violating_uids)
     conveyor_nsdmi_violating_uids = hash_set<tree>::create_ggc (8);
   conveyor_nsdmi_violating_uids->add (field);
+  if (!side_effect)
+    return;
+  if (!conveyor_nsdmi_side_effect_uids)
+    conveyor_nsdmi_side_effect_uids = hash_set<tree>::create_ggc (8);
+  conveyor_nsdmi_side_effect_uids->add (field);
 }
 
 /* Something built under a conveyor_spliced_probe that violates the
-   conveyor rules is used here: in a conveyor function, report it with
-   GMSGID about ARG1 and ARG2 (or, in conveyor(auto) deduction, record
-   it), noting where it was declared, DECL.  */
+   conveyor rules -- SIDE_EFFECT: one against side effects -- is used
+   here: in a conveyor function (in a side_effect_free one if
+   SIDE_EFFECT), report it with GMSGID about ARG1 and ARG2, or ARG1 alone
+   if ARG2 is null, then the rules' name and the function's (or, in
+   conveyor(auto) deduction, record it), noting where it was declared,
+   DECL.  */
 
 static void
 conveyor_check_spliced_use (const char *gmsgid, tree arg1, tree arg2,
-			    tree decl)
+			    tree decl, bool side_effect)
 {
-  if (!side_effect_restrictions_active_p ())
+  if (!(side_effect ? side_effect_restrictions_active_p ()
+	: ub_restrictions_active_p ()))
     return;
   if (conveyor_auto_probing_p ())
     {
-      note_conveyor_auto_violation ();
+      note_conveyor_auto_violation (side_effect
+				    ? restriction_level::side_effect_free
+				    : restriction_level::conveyor);
       return;
     }
   auto_diagnostic_group d;
   int before = errorcount;
-  conveyor_rule_error_at (input_location, gmsgid, arg1, arg2);
+  const char *name = restriction_level_name ();
+  if (arg2)
+    conveyor_rule_error_at (input_location, gmsgid, arg1, arg2, name, name);
+  else
+    conveyor_rule_error_at (input_location, gmsgid, arg1, name, name);
   if (errorcount != before)
     {
       inform (DECL_SOURCE_LOCATION (decl), "declared here");
@@ -1612,11 +1644,13 @@ conveyor_check_spliced_use (const char *gmsgid, tree arg1, tree arg2,
 void
 conveyor_check_nsdmi_use (tree field)
 {
-  if (conveyor_nsdmi_violates_p (field))
+  if (conveyor_nsdmi_violates_p (field, restriction_level::conveyor))
     conveyor_check_spliced_use (G_("default member initializer for %qD, "
-				   "which violates the %<conveyor%> rules, "
-				   "not permitted in a conveyor function or "
-				   "predicate"), field, NULL_TREE, field);
+				   "which violates the %<%s%> rules, "
+				   "not permitted in a %s function or "
+				   "predicate"), field, NULL_TREE, field,
+				conveyor_nsdmi_violates_p
+				  (field, restriction_level::side_effect_free));
 }
 
 /* D4324: unsequenced accesses in a conveyor function or predicate
@@ -1796,7 +1830,7 @@ cus_check_pair (const cus_access &a, const cus_access &b, cus_state &st)
   const cus_access &o = a.write ? b : a;
   if (conveyor_auto_probing_p ())
     {
-      note_conveyor_auto_violation ();
+      note_conveyor_auto_violation (restriction_level::conveyor);
       return;
     }
   if (certain)
@@ -2082,30 +2116,38 @@ conveyor_note_default_arg_probe (tree arg, const conveyor_spliced_probe &probe)
 {
   if (!probe.violated () || !arg || arg == error_mark_node)
     return;
-  if (!conveyor_violating_default_args)
-    conveyor_violating_default_args = hash_set<tree>::create_ggc (8);
-  conveyor_violating_default_args->add (arg);
+  conveyor_note_imported_default_arg_violation (arg,
+						probe.side_effect_violated ());
 }
 
-/* True if the default argument ARG, as built, violates the conveyor rules
-   (conveyor_note_default_arg_probe).  */
+/* True if the default argument ARG, as built, violates the rules of
+   restriction level LEVEL (conveyor_note_default_arg_probe), as for
+   conveyor_nsdmi_violates_p.  */
 
 bool
-conveyor_default_arg_violates_p (tree arg)
+conveyor_default_arg_violates_p (tree arg, restriction_level level)
 {
-  return (conveyor_violating_default_args
-	  && conveyor_violating_default_args->contains (arg));
+  hash_set<tree> *set = (level == restriction_level::side_effect_free
+			 ? conveyor_side_effect_default_args
+			 : conveyor_violating_default_args);
+  return set && set->contains (arg);
 }
 
 /* The default argument ARG, read from a module, violates the conveyor
-   rules: the module's TU found so.  */
+   rules -- SIDE_EFFECT: one against side effects: the module's TU found
+   so.  */
 
 void
-conveyor_note_imported_default_arg_violation (tree arg)
+conveyor_note_imported_default_arg_violation (tree arg, bool side_effect)
 {
   if (!conveyor_violating_default_args)
     conveyor_violating_default_args = hash_set<tree>::create_ggc (8);
   conveyor_violating_default_args->add (arg);
+  if (!side_effect)
+    return;
+  if (!conveyor_side_effect_default_args)
+    conveyor_side_effect_default_args = hash_set<tree>::create_ggc (8);
+  conveyor_side_effect_default_args->add (arg);
 }
 
 /* The default argument ARG, as built, for parameter PARMNUM of FN is used
@@ -2116,20 +2158,22 @@ conveyor_note_imported_default_arg_violation (tree arg)
 void
 conveyor_check_default_arg_use (tree arg, tree fn, int parmnum)
 {
-  if (!conveyor_violating_default_args
-      || !conveyor_violating_default_args->contains (arg))
+  if (!conveyor_default_arg_violates_p (arg, restriction_level::conveyor))
     return;
+  bool side_effect
+    = conveyor_default_arg_violates_p (arg,
+				       restriction_level::side_effect_free);
   tree parm = chain_index (parmnum, FUNCTION_FIRST_USER_PARM (fn));
   if (parm)
     conveyor_check_spliced_use (G_("default argument for %qD of %qD, which "
-				   "violates the %<conveyor%> rules, not "
-				   "permitted in a conveyor function or "
-				   "predicate"), parm, fn, parm);
+				   "violates the %<%s%> rules, not "
+				   "permitted in a %s function or "
+				   "predicate"), parm, fn, parm, side_effect);
   else
     conveyor_check_spliced_use (G_("default argument of %qD, which "
-				   "violates the %<conveyor%> rules, not "
-				   "permitted in a conveyor function or "
-				   "predicate"), fn, NULL_TREE, fn);
+				   "violates the %<%s%> rules, not "
+				   "permitted in a %s function or "
+				   "predicate"), fn, NULL_TREE, fn, side_effect);
 }
 
 /* Constify access to DECL from within the contract condition.  */
@@ -48650,6 +48694,7 @@ contracts_post_pch_load ()
   pch_rehash (contract_check_arg_struct_map);
   pch_rehash (symbolic_shadow_contract);
   pch_rehash (conveyor_violating_default_args);
+  pch_rehash (conveyor_side_effect_default_args);
   pch_rehash (oa_conveyor_active_contract_cache);
   pch_rehash (oa_symbolic_active_contract_cache);
   pch_rehash (oa_nonterminating_contract_cache);
@@ -48662,6 +48707,7 @@ contracts_post_pch_load ()
   pch_rehash (oa_validated_contract_decls);
   pch_rehash (oa_resolved_functions);
   pch_rehash (conveyor_nsdmi_violating_uids);
+  pch_rehash (conveyor_nsdmi_side_effect_uids);
   pch_rehash (conveyor_deduced_defaulted_uids);
   pch_rehash (contract_pending_copies);
   pt_contracts_post_pch_load ();

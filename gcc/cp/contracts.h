@@ -1174,7 +1174,7 @@ public:
      if (side_effect_restrictions_active_p ())
        {
 	 if (conveyor_auto_probing_p ())
-	   note_conveyor_auto_violation ();
+	   note_conveyor_auto_violation (restriction_level::side_effect_free);
 	 else
 	   conveyor_error_at (loc, "...");
        }
@@ -1190,6 +1190,11 @@ public:
    violation is never a substitution failure, so it must not silently
    remove an overload candidate or fail a constraint.  */
 extern bool *conveyor_auto_probe_violation_p;
+
+/* Non-null while a conveyor_spliced_probe (below) is the active probe:
+   points at its "a side-effect rule was violated" flag, which a
+   side_effect_free user of what it built consults.  */
+extern bool *conveyor_auto_probe_side_effect_p;
 
 /* The number of errors given for violations of the conveyor rules
    (conveyor_error_at).  Such an error rejects the program but leaves the
@@ -1282,13 +1287,18 @@ restriction_level_name (void)
   return ub_restrictions_active_p () ? "conveyor" : "side_effect_free";
 }
 
-/* Record that the active conveyor(auto) probe found a violation.
+/* Record that the active conveyor(auto) probe found a violation of a
+   rule that applies from level RULE up: side_effect_free for a rule
+   against side effects, conveyor for one against undefined behavior.
    Must not be called unless conveyor_auto_probing_p ().  */
 inline void
-note_conveyor_auto_violation (void)
+note_conveyor_auto_violation (restriction_level rule)
 {
   gcc_checking_assert (conveyor_auto_probe_violation_p);
   *conveyor_auto_probe_violation_p = true;
+  if (rule == restriction_level::side_effect_free
+      && conveyor_auto_probe_side_effect_p)
+    *conveyor_auto_probe_side_effect_p = true;
 }
 
 /* If FN is the conveyor(auto) specialization being deduced, record a
@@ -1301,7 +1311,9 @@ conveyor_auto_note_violation_in (tree fn)
 {
   if (!conveyor_auto_probing_p () || !fn || fn != conveyor_auto_probe_decl)
     return false;
-  note_conveyor_auto_violation ();
+  /* Only a conveyor(auto) deduction has a decl; its probe doesn't tell
+     the kinds of rule apart.  */
+  note_conveyor_auto_violation (restriction_level::conveyor);
   return true;
 }
 
@@ -1320,6 +1332,7 @@ class conveyor_auto_probe_sentinel
 {
 public:
   bool *saved;
+  bool *saved_side_effect;
   tree saved_decl;
   bool active;
   /* ACTIVE lets a caller conditionally no-op this sentinel (e.g. when
@@ -1329,13 +1342,16 @@ public:
      sentinel's own ACTIVE parameter above.  When inactive, VIOLATION
      is never touched.  */
   explicit conveyor_auto_probe_sentinel (bool *violation, bool active = true,
-					 tree decl = NULL_TREE)
+					 tree decl = NULL_TREE,
+					 bool *side_effect = nullptr)
     : saved (conveyor_auto_probe_violation_p),
+      saved_side_effect (conveyor_auto_probe_side_effect_p),
       saved_decl (conveyor_auto_probe_decl), active (active)
   {
     if (active)
       {
 	conveyor_auto_probe_violation_p = violation;
+	conveyor_auto_probe_side_effect_p = side_effect;
 	conveyor_auto_probe_decl = decl;
       }
   }
@@ -1344,6 +1360,7 @@ public:
     if (active)
       {
 	conveyor_auto_probe_violation_p = saved;
+	conveyor_auto_probe_side_effect_p = saved_side_effect;
 	conveyor_auto_probe_decl = saved_decl;
       }
   }
@@ -1372,6 +1389,7 @@ extern tree conveyor_spliced_probe_function;
 class conveyor_spliced_probe
 {
   bool violation = false;
+  bool side_effect_violation = false;
   bool saved_p;
   tree saved_function;
   conveyor_auto_probe_sentinel probe;
@@ -1381,14 +1399,17 @@ public:
   ~conveyor_spliced_probe ();
   /* True if the expression built violated the rules.  */
   bool violated () const { return violation; }
+  /* True if it violated a rule against side effects, which applies to a
+     side_effect_free user too; the others are conveyor's only.  */
+  bool side_effect_violated () const { return side_effect_violation; }
 };
 
 extern void conveyor_finish_nsdmi_probe (tree, const conveyor_spliced_probe &);
-extern bool conveyor_nsdmi_violates_p (tree);
-extern void conveyor_note_imported_nsdmi_violation (tree);
+extern bool conveyor_nsdmi_violates_p (tree, restriction_level);
+extern void conveyor_note_imported_nsdmi_violation (tree, bool);
 extern tree contract_specifiers_for_module (tree, bool *);
-extern bool conveyor_default_arg_violates_p (tree);
-extern void conveyor_note_imported_default_arg_violation (tree);
+extern bool conveyor_default_arg_violates_p (tree, restriction_level);
+extern void conveyor_note_imported_default_arg_violation (tree, bool);
 extern void conveyor_note_deduced_defaulted (tree);
 extern void conveyor_check_nsdmi_use (tree);
 extern void conveyor_check_unsequenced (tree);

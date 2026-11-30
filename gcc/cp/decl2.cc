@@ -679,7 +679,7 @@ delete_sanity (location_t loc, tree exp, tree size, bool doing_vec,
   if (side_effect_restrictions_active_p ())
     {
       if (conveyor_auto_probing_p ())
-	note_conveyor_auto_violation ();
+	note_conveyor_auto_violation (restriction_level::side_effect_free);
       else
 	{
 	  conveyor_rule_error_at (loc, "%<delete%>-expression not permitted "

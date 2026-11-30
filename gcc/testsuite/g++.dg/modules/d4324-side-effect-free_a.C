@@ -9,3 +9,12 @@ export int sef (int x) side_effect_free;
 export inline int sef_inl (int x) side_effect_free { return x; }
 export int plain (int x);
 export struct B { virtual int v (int x) side_effect_free { return x; } };
+
+// Default member initializers and default arguments keep what they
+// violate: a rule against UB only, or one against side effects.
+export struct Bb { int i; };
+export struct Dd : Bb { int j; };
+export struct U { Dd *d = static_cast<Dd *> ((Bb *) nullptr); };
+export struct S { int *p = new int; };
+export int ud (Dd *d = static_cast<Dd *> ((Bb *) nullptr)) side_effect_free;
+export int sd (int *p = new int) side_effect_free;

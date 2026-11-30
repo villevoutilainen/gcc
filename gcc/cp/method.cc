@@ -2855,7 +2855,8 @@ walk_field_subobs (tree fields, special_function_kind sfk, tree fnname,
 		{
 		  tree nsdmi = maybe_instantiate_nsdmi_init (field, complain);
 		  if (nsdmi == error_mark_node
-		      || conveyor_nsdmi_violates_p (field))
+		      || conveyor_nsdmi_violates_p (field,
+						    restriction_level::conveyor))
 		    *conveyor_p = false;
 		}
 	      /* Don't do the normal processing.  */

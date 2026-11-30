@@ -11308,7 +11308,7 @@ build_over_call (struct z_candidate *cand, int flags, tsubst_flags_t complain)
 	       && !(nargs && is_iile_operator_call_p (fn, argarray[0])))
 	{
 	  if (conveyor_auto_probing_p ())
-	    note_conveyor_auto_violation ();
+	    note_conveyor_auto_violation (restriction_level::side_effect_free);
 	  else
 	    {
 	      restricted_callee_error (fn);

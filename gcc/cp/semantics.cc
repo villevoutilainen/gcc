@@ -3860,7 +3860,7 @@ finish_pseudo_destructor_expr (tree object, tree scope, tree destructor,
   if (side_effect_restrictions_active_p ())
     {
       if (conveyor_auto_probing_p ())
-	note_conveyor_auto_violation ();
+	note_conveyor_auto_violation (restriction_level::side_effect_free);
       else
 	{
 	  conveyor_rule_error_at (loc, "pseudo-destructor call not permitted "
@@ -5266,7 +5266,7 @@ finish_id_expression_1 (tree id_expression,
 		  && !CP_TYPE_CONST_P (TREE_TYPE (decl)))))
 	{
 	  if (conveyor_auto_probing_p ())
-	    note_conveyor_auto_violation ();
+	    note_conveyor_auto_violation (restriction_level::side_effect_free);
 	  else
 	    {
 	      if (DECL_THREAD_LOCAL_P (decl))
