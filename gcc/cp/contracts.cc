@@ -26019,6 +26019,26 @@ oa_check_predicate_writable_indirection_arg (tree call, tree callee,
 
 static tree oa_substitute_call_arg (tree, tree, tree);
 
+/* D4324/P2680 Q2: whether a local pointer or reference bound to INIT
+   (declared with it, or a pointer assigned it) is borrowed in ENV, when
+   INIT names no object identity of its own.  A call's result is owned
+   or not as oa_call_result_owned_p says; anything else -- a field read
+   'h.ptr', a dereference '*h.ptr', a conditional -- is owned exactly when
+   the same INIT passed to a non-const reference parameter would be
+   (oa_reference_owned_p), so binding it to a local first launders
+   nothing.  */
+
+static bool
+oa_binding_borrowed_p (tree init, oa_env &env)
+{
+  /* A pointer declared without one: its assignments bind it.  */
+  if (!init || init == error_mark_node)
+    return false;
+  if (tree call = oa_strip_to_call (init))
+    return !oa_call_result_owned_p (call, env);
+  return !oa_reference_owned_p (init, env);
+}
+
 /* D4324/P2680: the ownership checks of CALL, to CALLEE, in ENV -- Q2 for
    a non-const reference parameter, and a predicate's writable-access
    checks (IN_PREDICATE_CONTEXT) -- the part of oa_handle_call_
@@ -39485,10 +39505,9 @@ oa_walk_stmt_1 (tree *stmt, oa_env &env)
 	    else
 	      {
 		env.alias_invalidate (decl);
-		/* D4324: Q2 ownership-laundering fix -- see oa_call_result_
-		   owned_p's own comment.  */
-		tree call = oa_strip_to_call (DECL_INITIAL (decl));
-		if (call && !oa_call_result_owned_p (call, env))
+		/* D4324: Q2 ownership-laundering fix -- see oa_binding_
+		   borrowed_p's own comment.  */
+		if (oa_binding_borrowed_p (DECL_INITIAL (decl), env))
 		  env.borrowed_set (decl);
 		else
 		  env.borrowed_clear (decl);
@@ -39517,8 +39536,7 @@ oa_walk_stmt_1 (tree *stmt, oa_env &env)
 	      {
 		/* D4324: Q2 ownership-laundering fix, reference-declaration
 		   analogue of the pointer case above.  */
-		tree call = oa_strip_to_call (DECL_INITIAL (decl));
-		if (call && !oa_call_result_owned_p (call, env))
+		if (oa_binding_borrowed_p (DECL_INITIAL (decl), env))
 		  env.borrowed_set (decl);
 		else
 		  env.borrowed_clear (decl);
@@ -40443,8 +40461,7 @@ oa_walk_stmt_1 (tree *stmt, oa_env &env)
 		   earlier binding must not survive an owned reassignment,
 		   and a stale owned/absent entry must not survive a
 		   borrowed one).  */
-		tree call = oa_strip_to_call (rhs);
-		if (call && !oa_call_result_owned_p (call, env))
+		if (oa_binding_borrowed_p (rhs, env))
 		  env.borrowed_set (lhs);
 		else
 		  env.borrowed_clear (lhs);
