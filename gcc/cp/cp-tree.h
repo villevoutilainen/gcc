@@ -3388,6 +3388,12 @@ struct GTY(()) lang_decl_fn {
      full list of touch points that set this bit.  */
   unsigned might_need_oa_scan_p : 1;
 
+  /* True if a side_effect_free function lends something through a
+     non-const reference parameter of a side_effect_free or conveyor
+     callee: its walk must make the ownership checks (Q2), and only those
+     if nothing needs the full one (oa_ownership_only_walk).  */
+  unsigned might_need_ownership_scan_p : 1;
+
   /* True once oa_synthesize_implicit_reference_safety_preconditions
      (contracts.cc) has already synthesized this exact decl's own
      implicit is_object_address precondition(s) for its reference
@@ -3411,7 +3417,7 @@ struct GTY(()) lang_decl_fn {
      tree node always starts with every lang_decl_fn bit clear.  */
   unsigned oa_refsafety_synthesized_p : 1;
 
-  /* 28-bits padding on 64-bit host.  */
+  /* 27-bits padding on 64-bit host.  */
 
   /* For a non-thunk function decl, this is a tree list of
      friendly classes. For a thunk function decl, it is the
@@ -4029,6 +4035,17 @@ struct GTY(()) lang_decl {
 #define SET_DECL_MIGHT_NEED_OA_SCAN_P(NODE) \
   (retrofit_lang_decl (FUNCTION_DECL_CHECK (STRIP_TEMPLATE (NODE))),	\
    LANG_DECL_FN_CHECK (STRIP_TEMPLATE (NODE))->might_need_oa_scan_p = true)
+
+/* True if NODE's walk must make the ownership checks of its calls; see
+   lang_decl_fn's own might_need_ownership_scan_p.  Accumulate-only.  */
+#define DECL_MIGHT_NEED_OWNERSHIP_SCAN_P(NODE) \
+  (DECL_LANG_SPECIFIC (FUNCTION_DECL_CHECK (STRIP_TEMPLATE (NODE)))	\
+   ? LANG_DECL_FN_CHECK (STRIP_TEMPLATE (NODE))->might_need_ownership_scan_p \
+   : false)
+#define SET_DECL_MIGHT_NEED_OWNERSHIP_SCAN_P(NODE) \
+  (retrofit_lang_decl (FUNCTION_DECL_CHECK (STRIP_TEMPLATE (NODE))),	\
+   LANG_DECL_FN_CHECK (STRIP_TEMPLATE (NODE))->might_need_ownership_scan_p \
+     = true)
 
 /* True once NODE's own implicit reference-safety preconditions have
    already been synthesized -- see lang_decl_fn's own

@@ -4195,10 +4195,11 @@ maybe_contract_wrap_call (tree fndecl, tree call)
 	      break;
 	    }
 	}
-      /* A side_effect_free function's body is walked only for Q2: when it
-	 lends something through a non-const reference parameter of a
-	 side_effect_free or conveyor callee (oa_handle_call_precondition_
-	 obligation).  A conveyor body is always walked.  */
+      /* A side_effect_free function's body is walked for Q2 when it lends
+	 something through a non-const reference parameter of a
+	 side_effect_free or conveyor callee (oa_check_call_ownership); for
+	 that alone, if nothing else needs the full walk
+	 (oa_ownership_only_walk).  A conveyor body is always walked.  */
       if (DECL_DECLARED_SIDE_EFFECT_FREE_P (current_function_decl)
 	  && DECL_SIDE_EFFECT_FREE_OR_CONVEYOR_P (fndecl))
 	for (tree parm = FUNCTION_FIRST_USER_PARM (fndecl); parm;
@@ -4206,7 +4207,7 @@ maybe_contract_wrap_call (tree fndecl, tree call)
 	  if (TYPE_REF_P (TREE_TYPE (parm))
 	      && !CP_TYPE_CONST_P (TREE_TYPE (TREE_TYPE (parm))))
 	    {
-	      SET_DECL_MIGHT_NEED_OA_SCAN_P (current_function_decl);
+	      SET_DECL_MIGHT_NEED_OWNERSHIP_SCAN_P (current_function_decl);
 	      break;
 	    }
     }
@@ -22607,6 +22608,17 @@ static bool oa_item8_callee_pre_only;
 
 static bool oa_deref_scan_only;
 
+/* D4324: true while walking a side_effect_free function only for the
+   ownership checks of its calls (Q2): nothing called for the full walk
+   (oa_function_needs_walk_p), only a lend through a non-const reference
+   to a side_effect_free or conveyor callee
+   (DECL_MIGHT_NEED_OWNERSHIP_SCAN_P).  Only oa_check_call_ownership's
+   checks are made, and every other diagnostic is muted.  */
+static bool oa_ownership_only_walk;
+
+/* True while oa_check_call_ownership reports, in such a walk.  */
+static bool oa_ownership_diagnostics;
+
 /* The walk still runs, to resolve the conditions, but reports nothing:
    when the GIMPLE engine reports instead, or in an immediate function,
    which the GIMPLE engine doesn't analyze either -- every call of one is
@@ -22616,6 +22628,8 @@ static bool oa_deref_scan_only;
 static bool
 oa_ast_diagnostics_muted_p ()
 {
+  if (oa_ownership_only_walk && !oa_ownership_diagnostics)
+    return true;
   return ((flag_contract_analysis_engine == 1
 	   || (current_function_decl
 	       && TREE_CODE (current_function_decl) == FUNCTION_DECL
@@ -26005,6 +26019,163 @@ oa_check_predicate_writable_indirection_arg (tree call, tree callee,
 
 static tree oa_substitute_call_arg (tree, tree, tree);
 
+/* D4324/P2680: the ownership checks of CALL, to CALLEE, in ENV -- Q2 for
+   a non-const reference parameter, and a predicate's writable-access
+   checks (IN_PREDICATE_CONTEXT) -- the part of oa_handle_call_
+   precondition_obligation that is about side effects.  Also all an
+   ownership-only walk (oa_ownership_only_walk) checks.  */
+
+static void
+oa_check_call_ownership (tree call, tree callee, oa_env &env,
+			 bool in_predicate_context)
+{
+  auto diags = make_temp_override (oa_ownership_diagnostics, true);
+  /* side_effect_free extends this, these being rules against side
+     effects: to a side_effect_free or conveyor callee called from a
+     side_effect_free or conveyor body, and to a side_effect_free callee
+     called from a side_effect_free or conveyor predicate.  */
+  if (DECL_SIDE_EFFECT_FREE_OR_CONVEYOR_P (callee)
+      && ((in_predicate_context
+	   && (DECL_DECLARED_CONVEYOR_P (callee)
+	       || oa_predicate_side_effect_free))
+	  || (current_function_decl
+	      && DECL_SIDE_EFFECT_FREE_OR_CONVEYOR_P (current_function_decl))))
+    {
+      unsigned argno = 0;
+      for (tree parm = DECL_ARGUMENTS (callee); parm;
+	   parm = DECL_CHAIN (parm), ++argno)
+	{
+	  if (in_predicate_context)
+	    oa_check_predicate_writable_indirection_arg (call, callee, parm,
+							 argno, env);
+	  if (is_this_parameter (parm))
+	    {
+	      /* A predicate owns no object it didn't create, so it may not
+		 call a non-const member function on one (P4445 BUG-15).  A
+		 conveyor function's body may: a pointer is its caller's
+		 concern.  */
+	      if (!in_predicate_context
+		  || TYPE_READONLY (TREE_TYPE (TREE_TYPE (parm))))
+		continue;
+	      tree receiver = NULL_TREE;
+	      if (TREE_CODE (call) == AGGR_INIT_EXPR)
+		{
+		  if (argno < (unsigned) aggr_init_expr_nargs (call))
+		    receiver = AGGR_INIT_EXPR_ARG (call, argno);
+		}
+	      else if (argno < (unsigned) call_expr_nargs (call))
+		receiver = CALL_EXPR_ARG (call, argno);
+	      if (!receiver)
+		continue;
+	      receiver = STRIP_ANY_LOCATION_WRAPPER (receiver);
+	      /* A constructor creates the object it is called on; a
+		 temporary's destructor ends what the predicate created.  */
+	      if (DECL_CONSTRUCTOR_P (callee))
+		continue;
+	      if (DECL_DESTRUCTOR_P (callee))
+		{
+		  tree obj = receiver;
+		  STRIP_NOPS (obj);
+		  if (TREE_CODE (obj) == ADDR_EXPR)
+		    obj = TREE_OPERAND (obj, 0);
+		  if (TREE_CODE (obj) == TARGET_EXPR
+		      || (VAR_P (obj) && DECL_ARTIFICIAL (obj)
+			  && !DECL_NAME (obj)))
+		    continue;
+		}
+	      oa_unprovable_reason own_reason = OA_UNPROVABLE_NONE;
+	      if (!oa_reference_owned_p (receiver, env,
+					 /*asking_about_pointer_value=*/false,
+					 in_predicate_context, &own_reason))
+		{
+		  oa_error_at (EXPR_LOCATION (call),
+			       "object %qE is not owned by the calling "
+			       "function, so the non-const member function "
+			       "%qD may not be called on it",
+			       oa_receiver_object_for_display (receiver),
+			       callee);
+		  if (const char *why = oa_unprovable_reason_text (own_reason))
+		    oa_inform (EXPR_LOCATION (call), "%s", _(why));
+		  oa_inform (DECL_SOURCE_LOCATION (callee), "declared here");
+		}
+	      continue;
+	    }
+	  /* Likewise a pointer to non-const: the callee may write through
+	     it, so a predicate may pass one only to an object it created.
+	     A conveyor function's body may: a pointer is its caller's
+	     concern.  */
+	  if (in_predicate_context && TYPE_PTR_P (TREE_TYPE (parm))
+	      && !TYPE_READONLY (TREE_TYPE (TREE_TYPE (parm)))
+	      && !FUNC_OR_METHOD_TYPE_P (TREE_TYPE (TREE_TYPE (parm))))
+	    {
+	      tree arg = NULL_TREE;
+	      if (TREE_CODE (call) == AGGR_INIT_EXPR)
+		{
+		  if (argno < (unsigned) aggr_init_expr_nargs (call))
+		    arg = AGGR_INIT_EXPR_ARG (call, argno);
+		}
+	      else if (argno < (unsigned) call_expr_nargs (call))
+		arg = CALL_EXPR_ARG (call, argno);
+	      if (!arg || integer_zerop (STRIP_ANY_LOCATION_WRAPPER (arg)))
+		continue;
+	      arg = STRIP_ANY_LOCATION_WRAPPER (arg);
+	      oa_unprovable_reason own_reason = OA_UNPROVABLE_NONE;
+	      if (!oa_reference_owned_p (arg, env,
+					 /*asking_about_pointer_value=*/false,
+					 in_predicate_context, &own_reason))
+		{
+		  oa_error_at (EXPR_LOCATION (call),
+			       "object %qE is not owned by the calling "
+			       "function, so it may not be passed as the "
+			       "pointer-to-non-const parameter %qD of %qD",
+			       oa_receiver_object_for_display (arg), parm,
+			       callee);
+		  if (const char *why = oa_unprovable_reason_text (own_reason))
+		    oa_inform (EXPR_LOCATION (call), "%s", _(why));
+		  oa_inform (DECL_SOURCE_LOCATION (callee), "declared here");
+		}
+	      continue;
+	    }
+	  if (TREE_CODE (TREE_TYPE (parm)) != REFERENCE_TYPE)
+	    continue;
+	  bool is_const_ref = TYPE_READONLY (TREE_TYPE (TREE_TYPE (parm)));
+	  if (is_const_ref)
+	    continue;
+	  tree substituted = NULL_TREE;
+	  if (TREE_CODE (call) == AGGR_INIT_EXPR)
+	    {
+	      if (argno >= (unsigned) oa_call_first_real_arg (call)
+		     && argno < (unsigned) aggr_init_expr_nargs (call))
+		substituted = AGGR_INIT_EXPR_ARG (call, argno);
+	    }
+	  else if (argno < (unsigned) call_expr_nargs (call))
+	    substituted = CALL_EXPR_ARG (call, argno);
+	  if (!substituted)
+	    continue;
+	  substituted = STRIP_ANY_LOCATION_WRAPPER (substituted);
+
+	  oa_unprovable_reason own_reason = OA_UNPROVABLE_NONE;
+	  if (!oa_reference_owned_p (substituted, env,
+				     /*asking_about_pointer_value=*/false,
+				     in_predicate_context, &own_reason)
+	      /* Only a conveyor caller's rule: a conveyor(auto) caller being
+		 deduced just isn't conveyor.  */
+	      && (in_predicate_context
+		  || !conveyor_auto_note_violation_in (current_function_decl)))
+	    {
+	      oa_error_at (EXPR_LOCATION (call),
+			"argument %qE is not owned by the calling "
+			"function, so it may not be passed as the "
+			"non-const reference parameter %qD of %qD",
+			substituted, parm, callee);
+	      if (const char *why = oa_unprovable_reason_text (own_reason))
+		oa_inform (EXPR_LOCATION (call), "%s", _(why));
+	      oa_inform (DECL_SOURCE_LOCATION (callee), "declared here");
+	    }
+	}
+    }
+}
+
 /* EXPR, an expression in CALLEE's parameters, with CALL's arguments for
    them: '*r' for a reference parameter R given '&x' is X.  NULL_TREE if
    an argument can't be found.  */
@@ -26097,6 +26268,12 @@ oa_handle_call_precondition_obligation (tree call, oa_env &env,
   tree callee = cp_get_callee_fndecl_nofold (call);
   if (!callee || TREE_CODE (callee) != FUNCTION_DECL)
     return;
+  /* An ownership-only walk checks nothing else.  */
+  if (oa_ownership_only_walk)
+    {
+      oa_check_call_ownership (call, callee, env, in_predicate_context);
+      return;
+    }
 
   /* The callee parameters whose is_object_address obligation has been
      reported for CALL already: several preconditions can require the
@@ -26342,150 +26519,7 @@ oa_handle_call_precondition_obligation (tree call, oa_env &env,
      e.g. unique_ptr's own (non-conveyor) destructor merely for calling
      std::move on a reference to its own already-owned 'this' state,
      reached through a non-conveyor accessor.  */
-  /* side_effect_free extends this, these being rules against side
-     effects: to a side_effect_free or conveyor callee called from a
-     side_effect_free or conveyor body, and to a side_effect_free callee
-     called from a side_effect_free or conveyor predicate.  */
-  if (DECL_SIDE_EFFECT_FREE_OR_CONVEYOR_P (callee)
-      && ((in_predicate_context
-	   && (DECL_DECLARED_CONVEYOR_P (callee)
-	       || oa_predicate_side_effect_free))
-	  || (current_function_decl
-	      && DECL_SIDE_EFFECT_FREE_OR_CONVEYOR_P (current_function_decl))))
-    {
-      unsigned argno = 0;
-      for (tree parm = DECL_ARGUMENTS (callee); parm;
-	   parm = DECL_CHAIN (parm), ++argno)
-	{
-	  if (in_predicate_context)
-	    oa_check_predicate_writable_indirection_arg (call, callee, parm,
-							 argno, env);
-	  if (is_this_parameter (parm))
-	    {
-	      /* A predicate owns no object it didn't create, so it may not
-		 call a non-const member function on one (P4445 BUG-15).  A
-		 conveyor function's body may: a pointer is its caller's
-		 concern.  */
-	      if (!in_predicate_context
-		  || TYPE_READONLY (TREE_TYPE (TREE_TYPE (parm))))
-		continue;
-	      tree receiver = NULL_TREE;
-	      if (TREE_CODE (call) == AGGR_INIT_EXPR)
-		{
-		  if (argno < (unsigned) aggr_init_expr_nargs (call))
-		    receiver = AGGR_INIT_EXPR_ARG (call, argno);
-		}
-	      else if (argno < (unsigned) call_expr_nargs (call))
-		receiver = CALL_EXPR_ARG (call, argno);
-	      if (!receiver)
-		continue;
-	      receiver = STRIP_ANY_LOCATION_WRAPPER (receiver);
-	      /* A constructor creates the object it is called on; a
-		 temporary's destructor ends what the predicate created.  */
-	      if (DECL_CONSTRUCTOR_P (callee))
-		continue;
-	      if (DECL_DESTRUCTOR_P (callee))
-		{
-		  tree obj = receiver;
-		  STRIP_NOPS (obj);
-		  if (TREE_CODE (obj) == ADDR_EXPR)
-		    obj = TREE_OPERAND (obj, 0);
-		  if (TREE_CODE (obj) == TARGET_EXPR
-		      || (VAR_P (obj) && DECL_ARTIFICIAL (obj)
-			  && !DECL_NAME (obj)))
-		    continue;
-		}
-	      oa_unprovable_reason own_reason = OA_UNPROVABLE_NONE;
-	      if (!oa_reference_owned_p (receiver, env,
-					 /*asking_about_pointer_value=*/false,
-					 in_predicate_context, &own_reason))
-		{
-		  oa_error_at (EXPR_LOCATION (call),
-			       "object %qE is not owned by the calling "
-			       "function, so the non-const member function "
-			       "%qD may not be called on it",
-			       oa_receiver_object_for_display (receiver),
-			       callee);
-		  if (const char *why = oa_unprovable_reason_text (own_reason))
-		    oa_inform (EXPR_LOCATION (call), "%s", _(why));
-		  oa_inform (DECL_SOURCE_LOCATION (callee), "declared here");
-		}
-	      continue;
-	    }
-	  /* Likewise a pointer to non-const: the callee may write through
-	     it, so a predicate may pass one only to an object it created.
-	     A conveyor function's body may: a pointer is its caller's
-	     concern.  */
-	  if (in_predicate_context && TYPE_PTR_P (TREE_TYPE (parm))
-	      && !TYPE_READONLY (TREE_TYPE (TREE_TYPE (parm)))
-	      && !FUNC_OR_METHOD_TYPE_P (TREE_TYPE (TREE_TYPE (parm))))
-	    {
-	      tree arg = NULL_TREE;
-	      if (TREE_CODE (call) == AGGR_INIT_EXPR)
-		{
-		  if (argno < (unsigned) aggr_init_expr_nargs (call))
-		    arg = AGGR_INIT_EXPR_ARG (call, argno);
-		}
-	      else if (argno < (unsigned) call_expr_nargs (call))
-		arg = CALL_EXPR_ARG (call, argno);
-	      if (!arg || integer_zerop (STRIP_ANY_LOCATION_WRAPPER (arg)))
-		continue;
-	      arg = STRIP_ANY_LOCATION_WRAPPER (arg);
-	      oa_unprovable_reason own_reason = OA_UNPROVABLE_NONE;
-	      if (!oa_reference_owned_p (arg, env,
-					 /*asking_about_pointer_value=*/false,
-					 in_predicate_context, &own_reason))
-		{
-		  oa_error_at (EXPR_LOCATION (call),
-			       "object %qE is not owned by the calling "
-			       "function, so it may not be passed as the "
-			       "pointer-to-non-const parameter %qD of %qD",
-			       oa_receiver_object_for_display (arg), parm,
-			       callee);
-		  if (const char *why = oa_unprovable_reason_text (own_reason))
-		    oa_inform (EXPR_LOCATION (call), "%s", _(why));
-		  oa_inform (DECL_SOURCE_LOCATION (callee), "declared here");
-		}
-	      continue;
-	    }
-	  if (TREE_CODE (TREE_TYPE (parm)) != REFERENCE_TYPE)
-	    continue;
-	  bool is_const_ref = TYPE_READONLY (TREE_TYPE (TREE_TYPE (parm)));
-	  if (is_const_ref)
-	    continue;
-	  tree substituted = NULL_TREE;
-	  if (TREE_CODE (call) == AGGR_INIT_EXPR)
-	    {
-	      if (argno >= (unsigned) oa_call_first_real_arg (call)
-		     && argno < (unsigned) aggr_init_expr_nargs (call))
-		substituted = AGGR_INIT_EXPR_ARG (call, argno);
-	    }
-	  else if (argno < (unsigned) call_expr_nargs (call))
-	    substituted = CALL_EXPR_ARG (call, argno);
-	  if (!substituted)
-	    continue;
-	  substituted = STRIP_ANY_LOCATION_WRAPPER (substituted);
-
-	  oa_unprovable_reason own_reason = OA_UNPROVABLE_NONE;
-	  if (!oa_reference_owned_p (substituted, env,
-				     /*asking_about_pointer_value=*/false,
-				     in_predicate_context, &own_reason)
-	      /* Only a conveyor caller's rule: a conveyor(auto) caller being
-		 deduced just isn't conveyor.  */
-	      && (in_predicate_context
-		  || !conveyor_auto_note_violation_in (current_function_decl)))
-	    {
-	      oa_error_at (EXPR_LOCATION (call),
-			"argument %qE is not owned by the calling "
-			"function, so it may not be passed as the "
-			"non-const reference parameter %qD of %qD",
-			substituted, parm, callee);
-	      if (const char *why = oa_unprovable_reason_text (own_reason))
-		oa_inform (EXPR_LOCATION (call), "%s", _(why));
-	      oa_inform (DECL_SOURCE_LOCATION (callee), "declared here");
-	    }
-	}
-    }
+  oa_check_call_ownership (call, callee, env, in_predicate_context);
 }
 
 /* D4324/P2680 item 7: like oa_scan_calls_in_expr, but discharges ONLY
@@ -42076,7 +42110,15 @@ oa_resolve_object_address_in_function_1 (tree fndecl)
   if (body == NULL_TREE || body == error_mark_node)
     return;
 
-  if (!oa_function_needs_walk_p (fndecl))
+  /* Walked only for its calls' ownership checks: see
+     oa_ownership_only_walk.  */
+  tree origin = (DECL_CLONED_FUNCTION_P (fndecl)
+		 ? DECL_CLONED_FUNCTION (fndecl) : fndecl);
+  bool ownership_only = (!oa_function_needs_walk_p (fndecl)
+			 && DECL_MIGHT_NEED_OWNERSHIP_SCAN_P (origin));
+  auto ownership_ovr = make_temp_override (oa_ownership_only_walk,
+					   ownership_only);
+  if (!ownership_only && !oa_function_needs_walk_p (fndecl))
     {
       /* Nothing here could possibly need proving -- but a stray,
 	 always-illegal is_object_address/symbolic-declared call can

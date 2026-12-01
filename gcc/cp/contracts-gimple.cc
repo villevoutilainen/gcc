@@ -22436,8 +22436,14 @@ contracts_gimple_eager_check_function (tree fndecl)
      recursion during ordinary parsing, to exhaust the stack on code
      that this gate alone is enough to skip entirely -- cheaply (an
      O(1) bitfield read, no tree walk of any kind, so this gate itself
-     can never be the one doing the stack-exhausting).  */
-  if (!oa_function_needs_walk_p (fndecl))
+     can never be the one doing the stack-exhausting).  A side_effect_free
+     function the AST engine walks only for its calls' ownership checks
+     (DECL_MIGHT_NEED_OWNERSHIP_SCAN_P) is checked here too: this engine
+     makes those checks in its ordinary pass.  */
+  if (!oa_function_needs_walk_p (fndecl)
+      && !DECL_MIGHT_NEED_OWNERSHIP_SCAN_P (DECL_CLONED_FUNCTION_P (fndecl)
+					    ? DECL_CLONED_FUNCTION (fndecl)
+					    : fndecl))
     return;
 
   vec_safe_push (cg_eager_check_pending, fndecl);
