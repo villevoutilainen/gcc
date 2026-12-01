@@ -3372,6 +3372,11 @@ struct GTY(()) lang_decl_fn {
      once resolved, is never recomputed either).  */
   unsigned conveyor_auto_resolved_p : 1;
 
+  /* Like conveyor_auto_p, for 'side_effect_free(auto)': side_effect_free_p
+     is deduced per specialization.  conveyor_auto_resolved_p says when it
+     has been (a declaration can't be both).  */
+  unsigned side_effect_free_auto_p : 1;
+
   /* True if this function's own contracts/calls might need the
      oa_* static-analysis walk (resolve_object_address_in_function) --
      set incrementally, at each place a contract_assert is built or
@@ -3406,7 +3411,7 @@ struct GTY(()) lang_decl_fn {
      tree node always starts with every lang_decl_fn bit clear.  */
   unsigned oa_refsafety_synthesized_p : 1;
 
-  /* 29-bits padding on 64-bit host.  */
+  /* 28-bits padding on 64-bit host.  */
 
   /* For a non-thunk function decl, this is a tree list of
      friendly classes. For a thunk function decl, it is the
@@ -4051,10 +4056,28 @@ struct GTY(()) lang_decl {
   (retrofit_lang_decl (FUNCTION_DECL_CHECK (STRIP_TEMPLATE (NODE))),	\
    LANG_DECL_FN_CHECK (STRIP_TEMPLATE (NODE))->conveyor_auto_p = true)
 
+/* True if FNDECL was declared 'side_effect_free(auto)': its side_effect_
+   free-ness is deduced per specialization, as conveyor(auto)'s
+   conveyor-ness is.  */
+#define DECL_SIDE_EFFECT_FREE_AUTO_P(NODE) \
+  (DECL_LANG_SPECIFIC (FUNCTION_DECL_CHECK (STRIP_TEMPLATE (NODE)))	\
+   ? LANG_DECL_FN_CHECK (STRIP_TEMPLATE (NODE))->side_effect_free_auto_p \
+   : false)
+#define SET_DECL_SIDE_EFFECT_FREE_AUTO_P(NODE) \
+  (retrofit_lang_decl (FUNCTION_DECL_CHECK (STRIP_TEMPLATE (NODE))),	\
+   LANG_DECL_FN_CHECK (STRIP_TEMPLATE (NODE))->side_effect_free_auto_p = true)
+
+/* True if FNDECL's restriction level is deduced per specialization:
+   'conveyor(auto)' or 'side_effect_free(auto)'.  */
+#define DECL_RESTRICTION_AUTO_P(NODE) \
+  (DECL_CONVEYOR_AUTO_P (NODE) || DECL_SIDE_EFFECT_FREE_AUTO_P (NODE))
+
 /* True once a 'conveyor(auto)' specialization's own conveyor-ness (see
    just above) has actually been deduced -- DECL_DECLARED_CONVEYOR_P
-   then holds the (permanent, never recomputed) answer.  Meaningless
-   unless DECL_CONVEYOR_AUTO_P is also true on the same NODE.  */
+   then holds the (permanent, never recomputed) answer.  Likewise for a
+   'side_effect_free(auto)' one and DECL_DECLARED_SIDE_EFFECT_FREE_P.
+   Meaningless unless DECL_RESTRICTION_AUTO_P is also true on the same
+   NODE.  */
 #define DECL_CONVEYOR_AUTO_RESOLVED_P(NODE) \
   (DECL_LANG_SPECIFIC (FUNCTION_DECL_CHECK (STRIP_TEMPLATE (NODE)))	\
    ? LANG_DECL_FN_CHECK (STRIP_TEMPLATE (NODE))->conveyor_auto_resolved_p \
@@ -7406,6 +7429,8 @@ struct cp_declarator {
       /* True if the D4324 context-sensitive 'side_effect_free' trailing
 	 function-specifier was present.  */
       bool side_effect_free_p;
+      /* True if it was written 'side_effect_free(auto)'.  */
+      bool side_effect_free_auto_p;
       /* True if the (axiom contracts) context-sensitive 'symbolic'
 	 trailing function-specifier was present.  */
       bool symbolic_p;

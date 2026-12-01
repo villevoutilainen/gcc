@@ -2074,6 +2074,7 @@ make_call_declarator (cp_declarator *target,
   declarator->u.function.contract_specifiers = contract_specifiers;
   declarator->u.function.conveyor_p = false;
   declarator->u.function.side_effect_free_p = false;
+  declarator->u.function.side_effect_free_auto_p = false;
   declarator->u.function.conveyor_auto_p = false;
   declarator->u.function.symbolic_p = false;
   declarator->u.function.parens_loc = parens_loc;
@@ -2780,7 +2781,7 @@ static cp_virt_specifiers cp_parser_virt_specifier_seq_opt
 static bool cp_parser_conveyor_specifier_opt
   (cp_parser *, bool *);
 static void cp_parser_restriction_specifiers_opt
-  (cp_parser *, bool *, bool *, bool *);
+  (cp_parser *, bool *, bool *, bool *, bool *);
 static bool cp_parser_symbolic_specifier_opt
   (cp_parser *);
 static cp_ref_qualifier cp_parser_ref_qualifier_opt
@@ -13735,8 +13736,10 @@ cp_parser_lambda_declarator_opt (cp_parser* parser, tree lambda_expr,
      be declared 'conveyor' too (e.g. '[&]() conveyor { ... }'), letting it
      be called from conveyor-restricted code like any other function.  */
   bool conveyor_p, conveyor_auto_p, side_effect_free_p;
+  bool side_effect_free_auto_p;
   cp_parser_restriction_specifiers_opt (parser, &conveyor_p, &conveyor_auto_p,
-					&side_effect_free_p);
+					&side_effect_free_p,
+					&side_effect_free_auto_p);
 
   tree contract_specifiers = NULL_TREE;
   if (flag_contracts)
@@ -13817,6 +13820,7 @@ cp_parser_lambda_declarator_opt (cp_parser* parser, tree lambda_expr,
     declarator->u.function.conveyor_p = conveyor_p;
     declarator->u.function.conveyor_auto_p = conveyor_auto_p;
     declarator->u.function.side_effect_free_p = side_effect_free_p;
+    declarator->u.function.side_effect_free_auto_p = side_effect_free_auto_p;
 
     fco = grokmethod (&return_type_specs,
 		      declarator,
@@ -27300,9 +27304,10 @@ cp_parser_direct_declarator (cp_parser* parser,
 		  /* Parse the (D4324) conveyor-specifier and side-effect-
 		     free-specifier, if present.  */
 		  bool conveyor_p, conveyor_auto_p, side_effect_free_p;
+		  bool side_effect_free_auto_p;
 		  cp_parser_restriction_specifiers_opt
 		    (parser, &conveyor_p, &conveyor_auto_p,
-		     &side_effect_free_p);
+		     &side_effect_free_p, &side_effect_free_auto_p);
 
 		  /* Parse the (axiom contracts) symbolic-specifier, if
 		     present.  */
@@ -27380,6 +27385,8 @@ cp_parser_direct_declarator (cp_parser* parser,
 		  declarator->u.function.conveyor_auto_p = conveyor_auto_p;
 		  declarator->u.function.side_effect_free_p
 		    = side_effect_free_p;
+		  declarator->u.function.side_effect_free_auto_p
+		    = side_effect_free_auto_p;
 		  declarator->u.function.symbolic_p = symbolic_p;
 		  declarator->parameter_pack_p |= pack_expansion_p;
 		  /* Any subsequent parameter lists are to do with
@@ -28141,13 +28148,15 @@ cp_parser_conveyor_specifier_opt (cp_parser *parser, bool *auto_p)
 
    side-effect-free-specifier:
      side_effect_free
+     side_effect_free ( auto )
 
-   A context-sensitive identifier, like 'conveyor' above.  The form
-   'side_effect_free ( auto )' is reserved: it is parsed and rejected.
-   Returns true iff the specifier was present and consumed.  */
+   A context-sensitive identifier, like 'conveyor' above, and like it
+   with an '(auto)' form whose side_effect_free-ness is deduced per
+   specialization.  Returns true iff the specifier was present and
+   consumed, setting *AUTO_P to whether it was the '(auto)' form.  */
 
 static bool
-cp_parser_side_effect_free_specifier_opt (cp_parser *parser)
+cp_parser_side_effect_free_specifier_opt (cp_parser *parser, bool *auto_p)
 {
   cp_token *token = cp_lexer_peek_token (parser->lexer);
   if (token->type != CPP_NAME
@@ -28155,30 +28164,33 @@ cp_parser_side_effect_free_specifier_opt (cp_parser *parser)
     return false;
   cp_lexer_consume_token (parser->lexer);
 
+  *auto_p = false;
   if (cp_lexer_next_token_is (parser->lexer, CPP_OPEN_PAREN)
       && cp_lexer_nth_token_is_keyword (parser->lexer, 2, RID_AUTO)
       && cp_lexer_nth_token_is (parser->lexer, 3, CPP_CLOSE_PAREN))
     {
-      error_at (token->location,
-		"%<side_effect_free(auto)%> is not supported yet");
       cp_lexer_consume_token (parser->lexer); /* '('  */
       cp_lexer_consume_token (parser->lexer); /* 'auto'  */
       cp_lexer_consume_token (parser->lexer); /* ')'  */
+      *auto_p = true;
     }
   return true;
 }
 
 /* Parse the (optional) D4324 conveyor-specifier and side-effect-free-
-   specifier, in either order, into *CONVEYOR_P, *CONVEYOR_AUTO_P and
-   *SIDE_EFFECT_FREE_P.  Both together are an error: 'conveyor' already
-   implies 'side_effect_free'; the declaration is then plain conveyor.  */
+   specifier, in either order, into *CONVEYOR_P, *CONVEYOR_AUTO_P,
+   *SIDE_EFFECT_FREE_P and *SIDE_EFFECT_FREE_AUTO_P.  Both together are an
+   error: 'conveyor' already implies 'side_effect_free'; the declaration
+   is then conveyor as written.  */
 
 static void
 cp_parser_restriction_specifiers_opt (cp_parser *parser, bool *conveyor_p,
 				      bool *conveyor_auto_p,
-				      bool *side_effect_free_p)
+				      bool *side_effect_free_p,
+				      bool *side_effect_free_auto_p)
 {
   *conveyor_p = *conveyor_auto_p = *side_effect_free_p = false;
+  *side_effect_free_auto_p = false;
   if (!flag_contract_control_objects)
     return;
   location_t loc = cp_lexer_peek_token (parser->lexer)->location;
@@ -28188,7 +28200,8 @@ cp_parser_restriction_specifiers_opt (cp_parser *parser, bool *conveyor_p,
 	  && cp_parser_conveyor_specifier_opt (parser, conveyor_auto_p))
 	*conveyor_p = true;
       else if (!*side_effect_free_p
-	       && cp_parser_side_effect_free_specifier_opt (parser))
+	       && cp_parser_side_effect_free_specifier_opt
+		    (parser, side_effect_free_auto_p))
 	*side_effect_free_p = true;
       else
 	break;
@@ -28197,7 +28210,7 @@ cp_parser_restriction_specifiers_opt (cp_parser *parser, bool *conveyor_p,
     {
       error_at (loc, "%<conveyor%> implies %<side_effect_free%>; "
 		"they cannot both be specified");
-      *side_effect_free_p = false;
+      *side_effect_free_p = *side_effect_free_auto_p = false;
     }
 }
 

@@ -32419,7 +32419,7 @@ oa_invalidate_symbolic_facts_for_call_args (tree call, oa_env &env)
      as one that may end a lifetime.  Not where instantiating is
      speculative (oa_maybe_instantiate_contracts).  */
   if (named && TREE_CODE (named) == FUNCTION_DECL
-      && DECL_CONVEYOR_AUTO_P (named) && !DECL_CONVEYOR_AUTO_RESOLVED_P (named)
+      && DECL_RESTRICTION_AUTO_P (named) && !DECL_CONVEYOR_AUTO_RESOLVED_P (named)
       && !cp_unevaluated_operand && !processing_contract_condition
       && !processing_template_decl)
     maybe_instantiate_conveyor (named);
@@ -34269,7 +34269,7 @@ oa_maybe_instantiate_contracts (tree fn)
      has the implicit preconditions a caller must prove -- is only known
      once deduced.  Checking a call before that would silently find no
      obligation at all.  Not where instantiating is speculative (below).  */
-  if (DECL_CONVEYOR_AUTO_P (fn) && !DECL_CONVEYOR_AUTO_RESOLVED_P (fn)
+  if (DECL_RESTRICTION_AUTO_P (fn) && !DECL_CONVEYOR_AUTO_RESOLVED_P (fn)
       && !cp_unevaluated_operand && !processing_contract_condition
       && !processing_template_decl)
     maybe_instantiate_conveyor (fn);

@@ -18,3 +18,8 @@ export struct U { Dd *d = static_cast<Dd *> ((Bb *) nullptr); };
 export struct S { int *p = new int; };
 export int ud (Dd *d = static_cast<Dd *> ((Bb *) nullptr)) side_effect_free;
 export int sd (int *p = new int) side_effect_free;
+
+// A side_effect_free(auto) template keeps its '(auto)': an importer
+// deduces each specialization.
+export template<typename T>
+int ta (const T &x) side_effect_free(auto) { return x.get (); }

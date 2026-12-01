@@ -6181,6 +6181,7 @@ trees_out::lang_decl_bools (tree t, bits_out& bits)
       WB (lang->u.fn.symbolic_p);
       WB (lang->u.fn.conveyor_auto_p);
       WB (lang->u.fn.conveyor_auto_resolved_p);
+      WB (lang->u.fn.side_effect_free_auto_p);
       WB (lang->u.fn.might_need_oa_scan_p);
       WB (lang->u.fn.oa_refsafety_synthesized_p);
       goto lds_min;
@@ -6274,6 +6275,7 @@ trees_in::lang_decl_bools (tree t, bits_in& bits)
       RB (lang->u.fn.symbolic_p);
       RB (lang->u.fn.conveyor_auto_p);
       RB (lang->u.fn.conveyor_auto_resolved_p);
+      RB (lang->u.fn.side_effect_free_auto_p);
       RB (lang->u.fn.might_need_oa_scan_p);
       RB (lang->u.fn.oa_refsafety_synthesized_p);
       goto lds_min;

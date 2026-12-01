@@ -9753,8 +9753,8 @@ build_reinterpret_cast (location_t loc, tree type, tree expr,
     {
       conveyor_rule_error_at (loc, "%<reinterpret_cast%> from integer type "
 			      "%qT to pointer type %qT not permitted in a "
-			      "side_effect_free function or predicate",
-			      TREE_TYPE (expr), type);
+			      "%s function or predicate",
+			      TREE_TYPE (expr), type, "side_effect_free");
       cvs.violated ();
     }
 

@@ -9,8 +9,7 @@ int f (int side_effect_free) side_effect_free { return side_effect_free; }
 int g1 (int x) side_effect_free conveyor; // { dg-error "'conveyor' implies 'side_effect_free'; they cannot both be specified" }
 int g2 (int x) conveyor side_effect_free; // { dg-error "'conveyor' implies 'side_effect_free'" }
 
-template<typename T>
-int h (T x) side_effect_free(auto); // { dg-error "'side_effect_free\\(auto\\)' is not supported yet" }
+int h (int x) side_effect_free(auto); // { dg-error "'side_effect_free\\(auto\\)' may only be used in a template" }
 
 int r1 (int x) side_effect_free; // { dg-message "previous declaration" }
 int r1 (int x); // { dg-error "redeclaration 'int r1\\(int\\)' differs in 'side_effect_free' from previous declaration" }

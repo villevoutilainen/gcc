@@ -1661,12 +1661,17 @@ check_conveyor_redeclaration (tree old_decl, tree new_decl)
      conveyor(auto) declaration, whose conveyor_p bit reads false (not
      yet deduced) exactly like an ordinary, never-conveyor declaration
      until maybe_instantiate_conveyor (pt.cc) first runs.  */
-  if (DECL_CONVEYOR_AUTO_P (old_decl) != DECL_CONVEYOR_AUTO_P (new_decl))
+  if (DECL_CONVEYOR_AUTO_P (old_decl) != DECL_CONVEYOR_AUTO_P (new_decl)
+      || (DECL_SIDE_EFFECT_FREE_AUTO_P (old_decl)
+	  != DECL_SIDE_EFFECT_FREE_AUTO_P (new_decl)))
     {
       auto_diagnostic_group d;
       error_at (DECL_SOURCE_LOCATION (new_decl),
 		"redeclaration %qD differs in %qs "
-		"from previous declaration", new_decl, "conveyor(auto)");
+		"from previous declaration", new_decl,
+		(DECL_CONVEYOR_AUTO_P (old_decl)
+		 != DECL_CONVEYOR_AUTO_P (new_decl))
+		? "conveyor(auto)" : "side_effect_free(auto)");
       inform (DECL_SOURCE_LOCATION (old_decl),
 	      "previous declaration %qD", old_decl);
       return false;
@@ -12726,6 +12731,7 @@ grokfndecl (tree ctype,
 	    bool declared_conveyor_p,
 	    bool declared_conveyor_auto_p,
 	    bool declared_side_effect_free_p,
+	    bool declared_side_effect_free_auto_p,
 	    bool declared_symbolic_p,
 	    location_t location)
 {
@@ -13374,6 +13380,8 @@ grokfndecl (tree ctype,
 	SET_DECL_CONVEYOR_AUTO_P (decl);
       if (decl && decl != error_mark_node && declared_side_effect_free_p)
 	SET_DECL_DECLARED_SIDE_EFFECT_FREE_P (decl);
+      if (decl && decl != error_mark_node && declared_side_effect_free_auto_p)
+	SET_DECL_SIDE_EFFECT_FREE_AUTO_P (decl);
       if (decl && decl != error_mark_node && declared_symbolic_p)
 	SET_DECL_DECLARED_SYMBOLIC_P (decl);
       return decl;
@@ -13406,6 +13414,8 @@ grokfndecl (tree ctype,
     SET_DECL_CONVEYOR_AUTO_P (decl);
   if (decl && decl != error_mark_node && declared_side_effect_free_p)
     SET_DECL_DECLARED_SIDE_EFFECT_FREE_P (decl);
+  if (decl && decl != error_mark_node && declared_side_effect_free_auto_p)
+    SET_DECL_SIDE_EFFECT_FREE_AUTO_P (decl);
   if (decl && decl != error_mark_node && declared_symbolic_p)
     SET_DECL_DECLARED_SYMBOLIC_P (decl);
 
@@ -13445,6 +13455,8 @@ grokfndecl (tree ctype,
     }
   if (declared_side_effect_free_p)
     SET_DECL_DECLARED_SIDE_EFFECT_FREE_P (STRIP_TEMPLATE (decl));
+  if (declared_side_effect_free_auto_p)
+    SET_DECL_SIDE_EFFECT_FREE_AUTO_P (STRIP_TEMPLATE (decl));
 
   /* D4324/P2680 soundness fix (see ~/soundness-fixes-for-conveyors.md and
      oa_synthesize_implicit_reference_safety_preconditions's own comment,
@@ -14974,6 +14986,7 @@ grokdeclarator (const cp_declarator *declarator,
   bool declared_conveyor_p = false;
   bool declared_conveyor_auto_p = false;
   bool declared_side_effect_free_p = false;
+  bool declared_side_effect_free_auto_p = false;
   bool declared_symbolic_p = false;
   tree parms = NULL_TREE;
   const cp_declarator *id_declarator;
@@ -16622,7 +16635,18 @@ grokdeclarator (const cp_declarator *declarator,
 
 	    if (flag_contract_control_objects
 		&& declarator->u.function.side_effect_free_p)
-	      declared_side_effect_free_p = true;
+	      {
+		/* As for 'conveyor(auto)' above: deduced per specialization,
+		   so only in a template.  */
+		if (!declarator->u.function.side_effect_free_auto_p)
+		  declared_side_effect_free_p = true;
+		else if (processing_template_decl)
+		  declared_side_effect_free_auto_p = true;
+		else
+		  error_at (declarator->id_loc,
+			    "%<side_effect_free(auto)%> may only be used in "
+			    "a template");
+	      }
 
 	    if (flag_contract_control_objects
 		&& declarator->u.function.symbolic_p)
@@ -17614,6 +17638,7 @@ grokdeclarator (const cp_declarator *declarator,
 			       attrlist, contract_specifiers,
 			       declared_conveyor_p, declared_conveyor_auto_p,
 			       declared_side_effect_free_p,
+			       declared_side_effect_free_auto_p,
 			       declared_symbolic_p, id_loc);
 	    decl = set_virt_specifiers (decl, virt_specifiers);
 	    if (decl == NULL_TREE)
@@ -17980,7 +18005,8 @@ grokdeclarator (const cp_declarator *declarator,
 			   template_count, in_namespace, attrlist,
 			   contract_specifiers, declared_conveyor_p,
 			   declared_conveyor_auto_p,
-			   declared_side_effect_free_p, declared_symbolic_p,
+			   declared_side_effect_free_p,
+			   declared_side_effect_free_auto_p, declared_symbolic_p,
 			   id_loc);
 	if (decl == NULL_TREE)
 	  return error_mark_node;

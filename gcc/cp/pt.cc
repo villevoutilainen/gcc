@@ -30628,7 +30628,7 @@ class conveyor_auto_deduction_sentinel
   try_start_probe (tree d)
   {
     if (TREE_CODE (d) != FUNCTION_DECL
-	|| !DECL_CONVEYOR_AUTO_P (d)
+	|| !DECL_RESTRICTION_AUTO_P (d)
 	|| DECL_CONVEYOR_AUTO_RESOLVED_P (d))
       return false;
     if (!s_resolving)
@@ -30638,7 +30638,16 @@ class conveyor_auto_deduction_sentinel
 	/* Self-referential; see this class's own leading comment.  */
 	SET_DECL_CONVEYOR_AUTO_RESOLVED_P (d);
 	CLEAR_DECL_DECLARED_CONVEYOR_P (d);
+	CLEAR_DECL_DECLARED_SIDE_EFFECT_FREE_P (d);
 	return false;
+      }
+    /* 'side_effect_free(auto)' is probed the same way, at its level: D
+       is presumed side_effect_free, so only the rules against side
+       effects apply to its body.  */
+    if (DECL_SIDE_EFFECT_FREE_AUTO_P (d))
+      {
+	SET_DECL_DECLARED_SIDE_EFFECT_FREE_P (d);
+	return true;
       }
     SET_DECL_DECLARED_CONVEYOR_P (d);
     /* D4324/P2680 soundness fix (see ~/soundness-fixes-for-conveyors.md):
@@ -30668,7 +30677,9 @@ public:
     if (!m_active)
       return;
     s_resolving->remove (m_decl);
-    if (m_violation)
+    if (m_violation && DECL_SIDE_EFFECT_FREE_AUTO_P (m_decl))
+      CLEAR_DECL_DECLARED_SIDE_EFFECT_FREE_P (m_decl);
+    else if (m_violation)
       {
 	CLEAR_DECL_DECLARED_CONVEYOR_P (m_decl);
 	/* And the implicit preconditions instantiate_body synthesized while
@@ -30993,7 +31004,8 @@ maybe_instantiate_conveyor (tree fn)
   if (DECL_CLONED_FUNCTION_P (target))
     target = DECL_CLONED_FUNCTION (target);
 
-  if (!DECL_CONVEYOR_AUTO_P (target) || DECL_CONVEYOR_AUTO_RESOLVED_P (target))
+  if (!DECL_RESTRICTION_AUTO_P (target)
+      || DECL_CONVEYOR_AUTO_RESOLVED_P (target))
     return;
 
   /* Mid-expression, even at namespace scope (a contract condition in a
@@ -31014,6 +31026,10 @@ maybe_instantiate_conveyor (tree fn)
 	    SET_DECL_DECLARED_CONVEYOR_P (clone);
 	  else
 	    CLEAR_DECL_DECLARED_CONVEYOR_P (clone);
+	  if (DECL_DECLARED_SIDE_EFFECT_FREE_P (target))
+	    SET_DECL_DECLARED_SIDE_EFFECT_FREE_P (clone);
+	  else
+	    CLEAR_DECL_DECLARED_SIDE_EFFECT_FREE_P (clone);
 	  SET_DECL_CONVEYOR_AUTO_RESOLVED_P (clone);
 	}
     }

@@ -1275,14 +1275,16 @@ extern tree conveyor_auto_probe_decl;
    conveyor.  Not in a conveyor contract condition: its conveyor flavor
    comes from its control object, not from the deduction, so a violation
    in it is an error even while the function is being deduced.  Nor in a
-   side_effect_free function (a lambda in the deduced body): it is
-   side_effect_free by declaration, not by deduction.  */
+   side_effect_free function other than the one being deduced (a lambda
+   in the deduced body): it is side_effect_free by declaration, not by
+   deduction.  */
 inline bool
 conveyor_auto_probing_p (void)
 {
-  return conveyor_auto_probe_violation_p != nullptr
-	 && !contract_condition_restricted_p ()
-	 && restriction_level_now () != restriction_level::side_effect_free;
+  return (conveyor_auto_probe_violation_p != nullptr
+	  && !contract_condition_restricted_p ()
+	  && !(restriction_level_now () == restriction_level::side_effect_free
+	       && current_function_decl != conveyor_auto_probe_decl));
 }
 
 /* True if FN may be called from the restricted code being built now: a
