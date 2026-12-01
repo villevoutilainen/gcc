@@ -1504,7 +1504,8 @@ conveyor_spliced_probe::~conveyor_spliced_probe ()
    conveyor only because their implicit form is (defaulted_late_check).  */
 static GTY(()) hash_set<tree> *conveyor_deduced_defaulted_uids;
 
-/* Record that FN is conveyor only because its implicit form is.  */
+/* Record that FN is conveyor (or side_effect_free) only because its
+   implicit form is.  */
 
 void
 conveyor_note_deduced_defaulted (tree fn)
@@ -1526,16 +1527,21 @@ void
 conveyor_drop_deduced_for_virtual (tree fn, bool overrides)
 {
   if (!(overrides || DECL_VIRTUAL_P (fn)) || !DECL_DEFAULTED_FN (fn)
-      || !DECL_DECLARED_CONVEYOR_P (fn))
+      || !DECL_SIDE_EFFECT_FREE_OR_CONVEYOR_P (fn))
     return;
   if (!DECL_ARTIFICIAL (fn)
       && !(conveyor_deduced_defaulted_uids
 	   && conveyor_deduced_defaulted_uids->contains (fn)))
     return;
+  /* Likewise the side_effect_free it has only by deduction.  */
   CLEAR_DECL_DECLARED_CONVEYOR_P (fn);
+  CLEAR_DECL_DECLARED_SIDE_EFFECT_FREE_P (fn);
   tree clone;
   FOR_EACH_CLONE (clone, fn)
-    CLEAR_DECL_DECLARED_CONVEYOR_P (clone);
+    {
+      CLEAR_DECL_DECLARED_CONVEYOR_P (clone);
+      CLEAR_DECL_DECLARED_SIDE_EFFECT_FREE_P (clone);
+    }
 }
 
 /* FIELD's default member initializer was built under PROBE: record
@@ -1560,6 +1566,10 @@ conveyor_finish_nsdmi_probe (tree field, const conveyor_spliced_probe &probe)
     ctx = TYPE_CONTEXT (ctx);
   if (!CLASS_TYPE_P (ctx))
     return;
+  /* Its conveyor at least goes; its side_effect_free too if the
+     initializer has side effects.  One deduced conveyor that loses only
+     that is still side_effect_free.  */
+  bool side_effect = probe.side_effect_violated ();
   for (tree fn : ovl_range (CLASSTYPE_CONSTRUCTORS (ctx)))
     if (TREE_CODE (fn) == FUNCTION_DECL
 	&& DECL_DEFAULTED_FN (fn)
@@ -1568,10 +1578,22 @@ conveyor_finish_nsdmi_probe (tree field, const conveyor_spliced_probe &probe)
 	    || (conveyor_deduced_defaulted_uids
 		&& conveyor_deduced_defaulted_uids->contains (fn))))
       {
+	bool keep_sef = (!side_effect
+			 && DECL_SIDE_EFFECT_FREE_OR_CONVEYOR_P (fn));
 	CLEAR_DECL_DECLARED_CONVEYOR_P (fn);
+	if (keep_sef)
+	  SET_DECL_DECLARED_SIDE_EFFECT_FREE_P (fn);
+	else
+	  CLEAR_DECL_DECLARED_SIDE_EFFECT_FREE_P (fn);
 	tree clone;
 	FOR_EACH_CLONE (clone, fn)
-	  CLEAR_DECL_DECLARED_CONVEYOR_P (clone);
+	  {
+	    CLEAR_DECL_DECLARED_CONVEYOR_P (clone);
+	    if (keep_sef)
+	      SET_DECL_DECLARED_SIDE_EFFECT_FREE_P (clone);
+	    else
+	      CLEAR_DECL_DECLARED_SIDE_EFFECT_FREE_P (clone);
+	  }
       }
 }
 

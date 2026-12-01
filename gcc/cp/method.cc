@@ -2697,7 +2697,7 @@ is_nothrow_convertible (tree from, tree to, bool explain/*=false*/)
 static void
 process_subob_fn (tree fn, special_function_kind sfk, tree *spec_p,
 		  bool *trivial_p, bool *deleted_p, bool *constexpr_p,
-		  bool *conveyor_p, bool diag, tree arg,
+		  restriction_level *level_p, bool diag, tree arg,
 		  bool dtor_from_ctor = false)
 {
   if (!fn || fn == error_mark_node)
@@ -2747,9 +2747,18 @@ process_subob_fn (tree fn, special_function_kind sfk, tree *spec_p,
     }
 
   /* D4324/P2680 9.2.3: a defaulted special member is conveyor only if
-     every corresponding base/member special member is conveyor too.  */
-  if (conveyor_p && !DECL_DECLARED_CONVEYOR_P (fn))
-    *conveyor_p = false;
+     every corresponding base/member special member is conveyor too, and
+     side_effect_free only if every one is side_effect_free or conveyor.  */
+  if (level_p)
+    {
+      restriction_level fn_level
+	= (DECL_DECLARED_CONVEYOR_P (fn) ? restriction_level::conveyor
+	   : DECL_DECLARED_SIDE_EFFECT_FREE_P (fn)
+	   ? restriction_level::side_effect_free
+	   : restriction_level::none);
+      if (fn_level < *level_p)
+	*level_p = fn_level;
+    }
 }
 
 /* Subroutine of synthesized_method_walk to allow recursion into anonymous
@@ -2760,7 +2769,7 @@ process_subob_fn (tree fn, special_function_kind sfk, tree *spec_p,
 static void
 walk_field_subobs (tree fields, special_function_kind sfk, tree fnname,
 		   int quals, tree *spec_p, bool *trivial_p,
-		   bool *deleted_p, bool *constexpr_p, bool *conveyor_p,
+		   bool *deleted_p, bool *constexpr_p, restriction_level *level_p,
 		   bool diag, int flags, tsubst_flags_t complain,
 		   bool dtor_from_ctor)
 {
@@ -2851,13 +2860,17 @@ walk_field_subobs (tree fields, special_function_kind sfk, tree fnname,
 	      /* D4324/P2680 9.2.3: so is one whose default member
 		 initializer violates the conveyor rules; it is part of
 		 the constructor's body.  */
-	      if (conveyor_p && *conveyor_p)
+	      if (level_p && *level_p != restriction_level::none)
 		{
 		  tree nsdmi = maybe_instantiate_nsdmi_init (field, complain);
 		  if (nsdmi == error_mark_node
-		      || conveyor_nsdmi_violates_p (field,
-						    restriction_level::conveyor))
-		    *conveyor_p = false;
+		      || conveyor_nsdmi_violates_p
+			   (field, restriction_level::side_effect_free))
+		    *level_p = restriction_level::none;
+		  else if (conveyor_nsdmi_violates_p
+			     (field, restriction_level::conveyor)
+			   && *level_p == restriction_level::conveyor)
+		    *level_p = restriction_level::side_effect_free;
 		}
 	      /* Don't do the normal processing.  */
 	      continue;
@@ -2930,7 +2943,7 @@ walk_field_subobs (tree fields, special_function_kind sfk, tree fnname,
 	{
 	  walk_field_subobs (TYPE_FIELDS (mem_type), sfk, fnname, quals,
 			     spec_p, trivial_p, deleted_p, constexpr_p,
-			     conveyor_p, diag, flags, complain,
+			     level_p, diag, flags, complain,
 			     dtor_from_ctor);
 	  continue;
 	}
@@ -3000,7 +3013,7 @@ walk_field_subobs (tree fields, special_function_kind sfk, tree fnname,
       rval = locate_fn_flags (mem_type, fnname, argtype, flags, complain);
 
       process_subob_fn (rval, sfk, spec_p, trivial_p, deleted_p,
-			constexpr_p, conveyor_p, diag, field, dtor_from_ctor);
+			constexpr_p, level_p, diag, field, dtor_from_ctor);
     }
 
   /* We didn't find a DMI in this union, now check all the members.  */
@@ -3023,7 +3036,7 @@ synthesized_method_base_walk (tree binfo, tree base_binfo,
 			      int flags, bool diag,
 			      tree *spec_p, bool *trivial_p,
 			      bool *deleted_p, bool *constexpr_p,
-			      bool *conveyor_p)
+			      restriction_level *level_p)
 {
   bool inherited_binfo = false;
   tree argtype = NULL_TREE;
@@ -3061,7 +3074,7 @@ synthesized_method_base_walk (tree binfo, tree base_binfo,
     *inheriting_ctor = DECL_CLONED_FUNCTION (rval);
 
   process_subob_fn (rval, sfk, spec_p, trivial_p, deleted_p,
-		    constexpr_p, conveyor_p, diag, BINFO_TYPE (base_binfo));
+		    constexpr_p, level_p, diag, BINFO_TYPE (base_binfo));
   if (SFK_CTOR_P (sfk)
       && (!BINFO_VIRTUAL_P (base_binfo)
 	  || TYPE_HAS_NONTRIVIAL_DESTRUCTOR (BINFO_TYPE (base_binfo))))
@@ -3092,7 +3105,7 @@ synthesized_method_base_walk (tree binfo, tree base_binfo,
 	 unverified code from what's supposed to be a fully-verified
 	 conveyor call graph -- exactly the soundness gap that rule
 	 exists to close.  */
-      process_subob_fn (dtor, sfk, NULL, NULL, deleted_p, NULL, conveyor_p,
+      process_subob_fn (dtor, sfk, NULL, NULL, deleted_p, NULL, level_p,
 			false, BINFO_TYPE (base_binfo), /*dtor_from_ctor*/true);
     }
 
@@ -3109,7 +3122,7 @@ synthesized_method_base_walk (tree binfo, tree base_binfo,
 static void
 synthesized_method_walk (tree ctype, special_function_kind sfk, bool const_p,
 			 tree *spec_p, bool *trivial_p, bool *deleted_p,
-			 bool *constexpr_p, bool *conveyor_p, bool diag,
+			 bool *constexpr_p, restriction_level *level_p, bool diag,
 			 tree *inheriting_ctor, tree inherited_parms)
 {
   tree binfo, base_binfo;
@@ -3190,8 +3203,9 @@ synthesized_method_walk (tree ctype, special_function_kind sfk, bool const_p,
      -fcontract-control-objects at all) would incorrectly make
      restriction_level_now () start rejecting perfectly
      ordinary constructs (casts, throws, etc.) in its synthesized body.  */
-  if (conveyor_p)
-    *conveyor_p = flag_contract_control_objects;
+  if (level_p)
+    *level_p = (flag_contract_control_objects ? restriction_level::conveyor
+		: restriction_level::none);
 
   bool expected_trivial = type_has_trivial_fn (ctype, sfk);
   if (trivial_p)
@@ -3253,7 +3267,7 @@ synthesized_method_walk (tree ctype, special_function_kind sfk, bool const_p,
 					      inheriting_ctor, inherited_parms,
 					      flags, diag, spec_p, trivial_p,
 					      deleted_p, constexpr_p,
-					      conveyor_p);
+					      level_p);
 
       if (diag && SFK_ASSIGN_P (sfk) && SFK_MOVE_P (sfk)
 	  && BINFO_VIRTUAL_P (base_binfo)
@@ -3307,12 +3321,12 @@ synthesized_method_walk (tree ctype, special_function_kind sfk, bool const_p,
 				      inheriting_ctor, inherited_parms,
 				      flags, diag,
 				      spec_p, trivial_p, deleted_p, constexpr_p,
-				      conveyor_p);
+				      level_p);
     }
 
   /* Now handle the non-static data members.  */
   walk_field_subobs (TYPE_FIELDS (ctype), sfk, fnname, quals,
-		     spec_p, trivial_p, deleted_p, constexpr_p, conveyor_p,
+		     spec_p, trivial_p, deleted_p, constexpr_p, level_p,
 		     diag, flags, complain, /*dtor_from_ctor*/false);
   if (SFK_CTOR_P (sfk))
     /* D4324/P2680 9.2.3: the member destructors a constructor calls
@@ -3320,7 +3334,7 @@ synthesized_method_walk (tree ctype, special_function_kind sfk, bool const_p,
        as for the bases (synthesized_method_base_walk).  */
     walk_field_subobs (TYPE_FIELDS (ctype), sfk_destructor,
 		       complete_dtor_identifier, TYPE_UNQUALIFIED,
-		       NULL, NULL, deleted_p, NULL, conveyor_p,
+		       NULL, NULL, deleted_p, NULL, level_p,
 		       false, flags, complain, /*dtor_from_ctor*/true);
 
   pop_scope (scope);
@@ -3699,7 +3713,7 @@ implicitly_declare_fn (special_function_kind kind, tree type,
     }
 
   bool trivial_p = false;
-  bool conveyor_p = false;
+  restriction_level level = restriction_level::none;
   bool was_lazy = is_lazy_special_member (kind, type);
 
   if (inherited_ctor)
@@ -3709,18 +3723,22 @@ implicitly_declare_fn (special_function_kind kind, tree type,
       raises = TYPE_RAISES_EXCEPTIONS (TREE_TYPE (inherited_ctor));
       deleted_p = DECL_DELETED_FN (inherited_ctor);
       constexpr_p = DECL_DECLARED_CONSTEXPR_P (inherited_ctor);
-      conveyor_p = DECL_DECLARED_CONVEYOR_P (inherited_ctor);
+      level = (DECL_DECLARED_CONVEYOR_P (inherited_ctor)
+	       ? restriction_level::conveyor
+	       : DECL_DECLARED_SIDE_EFFECT_FREE_P (inherited_ctor)
+	       ? restriction_level::side_effect_free
+	       : restriction_level::none);
     }
   else if (cxx_dialect >= cxx11)
     {
       raises = noexcept_deferred_spec;
       synthesized_method_walk (type, kind, const_p, NULL, &trivial_p,
-			       &deleted_p, &constexpr_p, &conveyor_p, false,
+			       &deleted_p, &constexpr_p, &level, false,
 			       &inherited_ctor, inherited_parms);
     }
   else
     synthesized_method_walk (type, kind, const_p, &raises, &trivial_p,
-			     &deleted_p, &constexpr_p, &conveyor_p, false,
+			     &deleted_p, &constexpr_p, &level, false,
 			     &inherited_ctor, inherited_parms);
 
   /* The above walk may have indirectly loaded a lazy decl we're
@@ -3846,9 +3864,12 @@ implicitly_declare_fn (special_function_kind kind, tree type,
     }
   /* D4324/P2680 9.2.3: a non-deleted, compiler-generated special member
      is conveyor if every corresponding base/member special member is
+     conveyor, and side_effect_free if every one is side_effect_free or
      conveyor.  */
-  if (!deleted_p && conveyor_p)
+  if (!deleted_p && level == restriction_level::conveyor)
     SET_DECL_DECLARED_CONVEYOR_P (fn);
+  else if (!deleted_p && level == restriction_level::side_effect_free)
+    SET_DECL_DECLARED_SIDE_EFFECT_FREE_P (fn);
   DECL_EXTERNAL (fn) = true;
   DECL_NOT_REALLY_EXTERN (fn) = 1;
   DECL_DECLARED_INLINE_P (fn) = 1;
@@ -4126,11 +4147,29 @@ defaulted_late_check (tree fn, tristate imp_const/*=tristate::unknown()*/)
      wouldn't qualify.  */
   if (DECL_DEFAULTED_IN_CLASS_P (fn)
       && DECL_DECLARED_CONVEYOR_P (implicit_fn)
-      && !DECL_DECLARED_CONVEYOR_P (fn)
+      && !DECL_SIDE_EFFECT_FREE_OR_CONVEYOR_P (fn)
       && !DECL_VIRTUAL_P (fn))
     {
       SET_DECL_DECLARED_CONVEYOR_P (fn);
       conveyor_note_deduced_defaulted (fn);
+    }
+  /* Likewise 'side_effect_free'.  */
+  if (DECL_DEFAULTED_IN_CLASS_P (fn)
+      && DECL_DECLARED_SIDE_EFFECT_FREE_P (implicit_fn)
+      && !DECL_SIDE_EFFECT_FREE_OR_CONVEYOR_P (fn)
+      && !DECL_VIRTUAL_P (fn))
+    {
+      SET_DECL_DECLARED_SIDE_EFFECT_FREE_P (fn);
+      conveyor_note_deduced_defaulted (fn);
+    }
+  if (!DECL_SIDE_EFFECT_FREE_OR_CONVEYOR_P (implicit_fn)
+      && DECL_DECLARED_SIDE_EFFECT_FREE_P (fn))
+    {
+      if (!CLASSTYPE_TEMPLATE_INSTANTIATION (ctx))
+	error ("explicitly defaulted function %q+D cannot be declared "
+	       "%<side_effect_free%> because the implicit declaration is "
+	       "neither %<side_effect_free%> nor %<conveyor%>", fn);
+      CLEAR_DECL_DECLARED_SIDE_EFFECT_FREE_P (fn);
     }
 
   if (!DECL_DECLARED_CONVEYOR_P (implicit_fn)
