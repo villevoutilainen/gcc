@@ -2871,6 +2871,22 @@ ip_rebinds_var_p (gimple *stmt, tree var)
 
 #define IP_BINDING_DEAD error_mark_node
 
+/* Whether the fixpoint must record NEW_STATE in place of OLD_STATE.  Only
+   the level counts (dead, live, mutated): two different witnesses are
+   the same level, and the first one found stays.  Replacing one witness
+   with another would never settle when different mutations reach a loop
+   from different sides (the witness flips each round).  */
+
+static bool
+ip_mutated_since_state_changes_p (tree old_state, tree new_state)
+{
+  bool old_mutated = old_state && old_state != IP_BINDING_DEAD;
+  bool new_mutated = new_state && new_state != IP_BINDING_DEAD;
+  if (old_mutated && new_mutated)
+    return false;
+  return old_state != new_state;
+}
+
 /* STATE after STMT: a relevant mutation of a live binding is its witness;
    then a statement rebinding VAR starts it over if it is BINDING_STMT
    itself (again, as in a loop) and ends it otherwise.  */
@@ -2967,7 +2983,7 @@ ip_compute_mutated_since_info (function *fun, gimple *binding_stmt,
 	      if (!out)
 		in = NULL_TREE;
 	    }
-	  if (in != info->block_in[bb->index])
+	  if (ip_mutated_since_state_changes_p (info->block_in[bb->index], in))
 	    {
 	      info->block_in[bb->index] = in;
 	      changed = true;
@@ -2979,7 +2995,7 @@ ip_compute_mutated_since_info (function *fun, gimple *binding_stmt,
 						       bound_decl, var, mutating_calls,
 						       mutated_decls,
 						       mutated_types);
-	  if (out != info->block_out[bb->index])
+	  if (ip_mutated_since_state_changes_p (info->block_out[bb->index], out))
 	    {
 	      info->block_out[bb->index] = out;
 	      changed = true;
