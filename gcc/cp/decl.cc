@@ -9976,7 +9976,7 @@ cp_finish_decl (tree decl, tree init, bool init_const_expr_p,
       && profiles_active_p ("std::init")
       && at_function_scope_p ()
       && !TREE_STATIC (decl) && !DECL_EXTERNAL (decl)
-      && !lookup_attribute ("uninit", DECL_ATTRIBUTES (decl))
+      && !profiles_uninit_p (decl)
       && !profiles_header_exempt_p (DECL_SOURCE_LOCATION (decl), "std::init"))
     profiles_diagnostic_at (DECL_SOURCE_LOCATION (decl), "std::init",
 			     "local variable %qD not initialized and not "
@@ -9996,7 +9996,7 @@ cp_finish_decl (tree decl, tree init, bool init_const_expr_p,
      the attribute's own meaning, independent of storage duration,
      type, or whether it's a local or a member.  */
   if ((VAR_P (decl) || TREE_CODE (decl) == FIELD_DECL) && init
-      && lookup_attribute ("uninit", DECL_ATTRIBUTES (decl))
+      && profiles_uninit_p (decl)
       && profiles_active_p ("std::init")
       && !profiles_header_exempt_p (DECL_SOURCE_LOCATION (decl), "std::init"))
     profiles_diagnostic_at (DECL_SOURCE_LOCATION (decl), "std::init",
@@ -10012,7 +10012,7 @@ cp_finish_decl (tree decl, tree init, bool init_const_expr_p,
      members.  Arrays of such a type likewise.  At instantiation for a
      dependent type.  */
   if (VAR_P (decl)
-      && lookup_attribute ("uninit", DECL_ATTRIBUTES (decl))
+      && profiles_uninit_p (decl)
       && !processing_template_decl
       && COMPLETE_TYPE_P (strip_array_types (type))
       && type_has_nontrivial_default_init (type)
@@ -10024,8 +10024,7 @@ cp_finish_decl (tree decl, tree init, bool init_const_expr_p,
 			       "%qT has non-trivial default initialization, "
 			       "under the %<std::init%> profile", decl, type);
       /* Not [[uninit]] then: its initialization is its type's.  */
-      DECL_ATTRIBUTES (decl) = remove_attribute ("uninit",
-						 DECL_ATTRIBUTES (decl));
+      DECL_ATTRIBUTES (decl) = profiles_strip_uninit_attributes (decl);
     }
 
   /* P4222 Initialization profile, Phase 3: a local pointer declaration

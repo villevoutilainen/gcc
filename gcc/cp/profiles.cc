@@ -859,6 +859,26 @@ profiles_eager_check_drain_at_eof (void)
 }
 
 bool
+profiles_uninit_p (tree decl)
+{
+  if (!decl || !DECL_P (decl))
+    return false;
+  return lookup_attribute ("uninit", DECL_ATTRIBUTES (decl)) != NULL_TREE
+	 || lookup_attribute ("uninitialized", DECL_ATTRIBUTES (decl)) != NULL_TREE;
+}
+
+tree
+profiles_strip_uninit_attributes (tree decl)
+{
+  if (!decl || !DECL_P (decl))
+    return NULL_TREE;
+  tree attrs = remove_attribute ("uninit", DECL_ATTRIBUTES (decl));
+  attrs = remove_attribute ("uninitialized", attrs);
+  DECL_ATTRIBUTES (decl) = attrs;
+  return attrs;
+}
+
+bool
 profiles_uninit_pointee_p (tree decl)
 {
   return lookup_attribute ("ref_to_uninit", DECL_ATTRIBUTES (decl)) != NULL_TREE

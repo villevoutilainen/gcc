@@ -1412,7 +1412,7 @@ ip_check_default_initialized_members (function *fun, tree var)
   auto_vec<tree> fields;
   for (tree field = TYPE_FIELDS (type); field; field = DECL_CHAIN (field))
     if (TREE_CODE (field) == FIELD_DECL && !DECL_ARTIFICIAL (field)
-	&& lookup_attribute ("uninit", DECL_ATTRIBUTES (field))
+	&& profiles_uninit_p (field)
 	&& !DECL_INITIAL (field))
       fields.safe_push (field);
   if (fields.is_empty ())
@@ -1689,7 +1689,7 @@ ip_check_constructor_member (function *fun, tree this_parm, tree field)
      own pointer VALUE still needs to exist) is exempt from ever
      needing a write inside the constructor at all -- see this
      function's own comment above.  */
-  if (lookup_attribute ("uninit", DECL_ATTRIBUTES (field)))
+  if (profiles_uninit_p (field))
     return;
 
   bool exit_ok = true;
@@ -2105,7 +2105,7 @@ ip_arg_uninit_flavored_p_1 (tree arg, int depth, function *fun,
     {
       tree operand = TREE_OPERAND (arg, 0);
       if (VAR_P (operand))
-	return lookup_attribute ("uninit", DECL_ATTRIBUTES (operand)) != NULL_TREE
+	return profiles_uninit_p (operand)
 	       && ip_currently_uninit_p (fun, cache, at_stmt, operand,
 					 NULL_TREE);
       if (TREE_CODE (operand) == COMPONENT_REF)
@@ -2125,9 +2125,9 @@ ip_arg_uninit_flavored_p_1 (tree arg, int depth, function *fun,
 	     own escape-checking (ip_check_local_aggregate_member)
 	     already correctly concludes for the exact same field.  */
 	  bool field_marked
-	    = lookup_attribute ("uninit", DECL_ATTRIBUTES (field)) != NULL_TREE;
+	    = profiles_uninit_p (field);
 	  bool base_marked
-	    = base && lookup_attribute ("uninit", DECL_ATTRIBUTES (base)) != NULL_TREE;
+	    = base && profiles_uninit_p (base);
 	  if (!field_marked && !base_marked)
 	    return false;
 	  /* BASE unresolved (an expression this pass can't trace to a
@@ -2840,7 +2840,7 @@ ip_check_function (function *fun)
       if (!VAR_P (var))
 	continue;
 
-      if (!lookup_attribute ("uninit", DECL_ATTRIBUTES (var)))
+      if (!profiles_uninit_p (var))
 	{
 	  if (!TREE_STATIC (var) && !DECL_EXTERNAL (var)
 	      && !DECL_ARTIFICIAL (var) && !DECL_HAS_VALUE_EXPR_P (var)
@@ -2922,11 +2922,11 @@ ip_check_function (function *fun)
 	{
 	  if (TREE_CODE (field) != FIELD_DECL || DECL_ARTIFICIAL (field))
 	    continue;
-	  if (!lookup_attribute ("uninit", DECL_ATTRIBUTES (field))
+	  if (!profiles_uninit_p (field)
 	      && !profiles_uninit_pointee_p (field))
 	    continue;
 	  ip_check_constructor_member (fun, this_parm, field);
-	  if (lookup_attribute ("uninit", DECL_ATTRIBUTES (field))
+	  if (profiles_uninit_p (field)
 	      && TREE_CODE (TREE_TYPE (field)) == RECORD_TYPE)
 	    {
 	      ip_member_scan scan;

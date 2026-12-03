@@ -4058,7 +4058,7 @@ check_field_decls (tree t, tree *access_decls,
 	     initialization does something can't be left uninitialized by
 	     the class's constructors, so it can't be marked [[uninit]] (as
 	     an object of such a type can't be, decl.cc's cp_finish_decl).  */
-	  if (lookup_attribute ("uninit", DECL_ATTRIBUTES (field))
+	  if (profiles_uninit_p (field)
 	      && !processing_template_decl
 	      && COMPLETE_TYPE_P (strip_array_types (type))
 	      && type_has_nontrivial_default_init (type)
@@ -4074,7 +4074,7 @@ check_field_decls (tree t, tree *access_decls,
 				       "under the %<std::init%> profile",
 				       field, type);
 	      DECL_ATTRIBUTES (field)
-		= remove_attribute ("uninit", DECL_ATTRIBUTES (field));
+		= profiles_strip_uninit_attributes (field);
 	    }
 	  if (TREE_CODE (t) == UNION_TYPE)
 	    {

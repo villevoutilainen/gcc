@@ -171,6 +171,13 @@ extern void profiles_eager_check_type_complete (tree type);
    this.  */
 extern void profiles_eager_check_drain_at_eof (void);
 
+/* True if DECL carries [[uninit]] or __attribute__((uninitialized)).  */
+extern bool profiles_uninit_p (tree decl);
+
+/* Strips both [[uninit]] and __attribute__((uninitialized)) from DECL's
+   attribute list and returns the new list.  */
+extern tree profiles_strip_uninit_attributes (tree decl);
+
 /* True if DECL (a PARM_DECL or VAR_DECL of pointer or reference type)
    is flavored "points to [[uninit]] memory" -- carries
    [[ref_to_uninit]] directly, or [[must_init]], which implies it
