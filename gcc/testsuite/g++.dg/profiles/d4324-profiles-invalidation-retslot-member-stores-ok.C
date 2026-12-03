@@ -17,7 +17,7 @@
 #include <string>
 #include <memory>
 
-struct Q { int *p; int *q; Q () = default; Q (const Q &o) : p (o.p), q (o.q) {} ~Q () {} };	// { dg-error "initializing member" }
+struct Q { int *p; int *q; Q () = default; Q (const Q &o) : p (o.p), q (o.q) {} ~Q () {} };
 Q value_init () { Q t{}; return t; }
 Q value_init_tmp () { return Q{}; }
 

@@ -1285,6 +1285,8 @@ ip_ptr_into_object_1 (tree ptr, tree obj, hash_set<gimple *> *seen)
 {
   if (ptr == obj && TREE_CODE (obj) == SSA_NAME)
     return true;
+  if (TREE_CODE (ptr) == SSA_NAME && SSA_NAME_VAR (ptr) == obj)
+    return true;
   if (TREE_CODE (ptr) == ADDR_EXPR)
     return ip_ref_in_object_1 (TREE_OPERAND (ptr, 0), obj, seen);
   if (TREE_CODE (ptr) != SSA_NAME)
@@ -1443,6 +1445,12 @@ ip_var_contents_escape_locally_p (tree var, gimple *point, int depth)
 	if (ip_var_write_escapes_locally_p (s, depth))
 	  return true;
       }
+  /* A parameter's initial value is supplied by the caller and cannot
+     contain the address of any local variable on this stack frame; if
+     no writes inside this function stored a local address into it, it
+     does not escape.  */
+  if (TREE_CODE (var) == PARM_DECL)
+    return false;
   /* Truly nothing found -- conservative default-deny.  */
   return reaching.is_empty () && !partial_writes;
 }
@@ -1852,8 +1860,30 @@ ip_escapes_locally_p (tree expr, gimple *point, int depth)
 	 since it does not change the answer to the question THIS read
 	 site is actually being asked.  */
       tree field = TREE_OPERAND (expr, 1);
-      if (TREE_CODE (field) == FIELD_DECL
-	  && TREE_CODE (TREE_TYPE (field)) == REFERENCE_TYPE)
+      if (TREE_CODE (field) == FIELD_DECL)
+	{
+	  if (TREE_CODE (TREE_TYPE (field)) == REFERENCE_TYPE)
+	    return false;
+	  if (TREE_CODE (TREE_TYPE (field)) == POINTER_TYPE)
+	    {
+	      tree base = ip_object_root (expr);
+	      if (TREE_CODE (base) == MEM_REF)
+		base = TREE_OPERAND (base, 0);
+	      tree decl = ip_trackable_decl (base);
+	      if (decl && (VAR_P (decl) || TREE_CODE (decl) == PARM_DECL))
+		return ip_var_contents_escape_locally_p (decl, point, depth + 1);
+	      if (decl && is_global_var (decl))
+		return false;
+	    }
+	}
+    }
+  if (TREE_CODE (expr) == MEM_REF)
+    {
+      tree base = TREE_OPERAND (expr, 0);
+      tree decl = ip_trackable_decl (base);
+      if (decl && (VAR_P (decl) || TREE_CODE (decl) == PARM_DECL))
+	return ip_var_contents_escape_locally_p (decl, point, depth + 1);
+      if (decl && is_global_var (decl))
 	return false;
     }
   return true; /* Unrecognized shape: conservative default-deny.  */
@@ -2539,8 +2569,18 @@ ip_binding_established_by_1 (gimple *def_stmt, hash_set<gimple *> *seen)
     }
   if (is_gimple_assign (def_stmt) && gimple_assign_single_p (def_stmt))
     {
-      gimple *reaching = ip_resolve_defining_stmt (gimple_assign_rhs1 (def_stmt),
-						    def_stmt);
+      tree rhs = gimple_assign_rhs1 (def_stmt);
+      if (TREE_CODE (rhs) == COMPONENT_REF)
+	{
+	  tree obj = TREE_OPERAND (rhs, 0);
+	  if (TREE_CODE (obj) == MEM_REF)
+	    obj = TREE_OPERAND (obj, 0);
+	  if (tree rec = ip_receiver_object (obj))
+	    return rec;
+	  if (tree decl = ip_trackable_decl (obj))
+	    return decl;
+	}
+      gimple *reaching = ip_resolve_defining_stmt (rhs, def_stmt);
       return (reaching ? ip_binding_established_by_1 (reaching, seen)
 	      : NULL_TREE);
     }
@@ -5355,8 +5395,14 @@ ip_check_function (function *fun)
 	    if (tree decl = ip_deref_base_decl (gimple_assign_lhs (stmt)))
 	      uses.safe_push ({ stmt, decl });
 	  }
-	else if (check_returns && gimple_code (stmt) == GIMPLE_RETURN)
-	  returns_to_check.safe_push (stmt);
+		else if (gimple_code (stmt) == GIMPLE_RETURN)
+		  {
+		    if (tree retval = gimple_return_retval (as_a<greturn *> (stmt)))
+		      if (tree decl = ip_use_decl (retval))
+			uses.safe_push ({ stmt, decl });
+		    if (check_returns)
+		      returns_to_check.safe_push (stmt);
+		  }
       }
 
   /* GCC's dominator tree is needed by two, otherwise-unrelated
