@@ -178,6 +178,17 @@ extern bool profiles_uninit_p (tree decl);
    attribute list and returns the new list.  */
 extern tree profiles_strip_uninit_attributes (tree decl);
 
+/* Records that CTOR leaves FIELD neither in its mem-initializer list nor
+   with a default member initializer, so the std::init member check is
+   deferred to the GIMPLE pass, where CTOR's body can be examined
+   (init-profile-gimple.cc, ip_check_deferred_member_initialization).  */
+extern void profiles_defer_member_init_check (tree ctor, tree field);
+
+/* Moves the members whose check was deferred for CTOR into OUT.  True if
+   there were any.  */
+extern bool profiles_take_deferred_member_init_checks (tree ctor,
+						       vec<tree> *out);
+
 /* True if DECL (a PARM_DECL or VAR_DECL of pointer or reference type)
    is flavored "points to [[uninit]] memory" -- carries
    [[ref_to_uninit]] directly, or [[must_init]], which implies it

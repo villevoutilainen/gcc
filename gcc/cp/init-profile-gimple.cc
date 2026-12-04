@@ -1714,6 +1714,85 @@ ip_check_constructor_member (function *fun, tree this_parm, tree field)
 	      "the %<std::init%> profile", field);
 }
 
+/* A member that FUN's constructor leaves neither in its mem-initializer
+   list nor with a default member initializer is not necessarily
+   uninitialized: assigning it in the constructor body initializes it
+   just as well.  The front end cannot see the body when it emits the
+   mem-initializers (emit_mem_initializers, init.cc), so it records the
+   member here instead of diagnosing it (profiles_defer_member_init_
+   check), and the question is answered with the same "definitely
+   assigned on every path, before any read and before *this is exposed"
+   test ip_check_constructor_member applies to a [[uninit]]-marked
+   member:
+
+     - no write at all to the member anywhere in the body;
+     - a read of it, or an escape of its address, that the
+       initialization does not dominate on every path;
+     - an exit edge whose source block is not dominated by the
+       initialization.
+
+   Anything else -- in particular an assignment in the body on every
+   path -- is accepted.  Reports the diagnostic the front end used to
+   emit unconditionally, at the constructor.  */
+
+static void
+ip_check_deferred_member_initialization (function *fun, tree this_parm,
+					 tree field)
+{
+  ip_member_scan scan;
+  scan.this_parm = this_parm;
+  scan.field = field;
+
+  basic_block bb;
+  FOR_EACH_BB_FN (bb, fun)
+    for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
+	 gsi_next (&gsi))
+      ip_scan_stmt_for_member (gsi_stmt (gsi), &scan);
+
+  bool initialized = !scan.init_stmts.is_empty ();
+  if (initialized)
+    {
+      ip_reach_info info;
+      ip_compute_reach_info (fun, scan.init_stmts, &info);
+
+      for (gimple *read_stmt : scan.read_stmts)
+	if (!ip_read_dominated_by_init_p (read_stmt, scan.init_stmts, info))
+	  {
+	    initialized = false;
+	    break;
+	  }
+      if (initialized)
+	for (gimple *escape_stmt : scan.other_escape_stmts)
+	  if (!ip_read_dominated_by_init_p (escape_stmt, scan.init_stmts,
+					    info))
+	    {
+	      initialized = false;
+	      break;
+	    }
+      if (initialized)
+	{
+	  edge e;
+	  edge_iterator ei;
+	  FOR_EACH_EDGE (e, ei, EXIT_BLOCK_PTR_FOR_FN (fun)->preds)
+	    if (!(e->flags & EDGE_EH)
+		&& !ip_block_dominated_by_init_p (e->src, info))
+	      {
+		initialized = false;
+		break;
+	      }
+	}
+    }
+
+  if (initialized
+      || profiles_diagnostic_exempt_p (DECL_SOURCE_LOCATION (fun->decl),
+				       fun->decl, "std::init"))
+    return;
+  profiles_diagnostic_at (DECL_SOURCE_LOCATION (fun->decl), "std::init",
+			  "constructor does not initialize member %qD, "
+			  "which is not marked %<[[uninit]]%>, under the "
+			  "%<std::init%> profile", field);
+}
+
 /* True if T is exactly '*PARAM' (or an SSA-copy-of-PARAM's
    equivalent) -- a MEM_REF (the canonical GIMPLE dereference node) or
    INDIRECT_REF of PARAM at offset 0. The parameter counterpart of
@@ -2942,6 +3021,31 @@ ip_check_function (function *fun)
 	      ip_check_subobject_writes (fun, b, scan.init_stmts);
 	    }
 	}
+
+      /* Members the front end found neither in the mem-initializer list
+	 nor with a default member initializer, whose check it could not
+	 answer before the body was parsed.
+
+	 A constructor also exists as clones -- __ct_base (and, for a
+	 class with virtual bases, __ct_comp) -- and which of them this
+	 hook is reached for is not ours to choose: cleanup_cfg and the
+	 eager queue decide, and in practice it is the clone that gets
+	 analyzed (the complete-object __ct's own cgraph node is already
+	 analyzed by the time the check is reached).  The clone carries
+	 the same member initializations, so either answers the question;
+	 whichever is seen first consumes the entries, so the diagnostic
+	 is still emitted once.  */
+      auto_vec<tree> deferred;
+      bool any = profiles_take_deferred_member_init_checks (fun->decl,
+							    &deferred);
+      tree cloned = DECL_CLONED_FUNCTION (fun->decl);
+      if (cloned)
+	any |= profiles_take_deferred_member_init_checks (cloned,
+							  &deferred);
+      if (any)
+	for (unsigned i = 0; i < deferred.length (); ++i)
+	  ip_check_deferred_member_initialization (fun, this_parm,
+						   deferred[i]);
     }
 
   /* P4222 Phase 3 (S6.2/S9.3): for ANY function (not just a

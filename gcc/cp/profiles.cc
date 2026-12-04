@@ -606,6 +606,19 @@ static GTY(()) vec<tree, va_gc> *profiles_eager_check_deferred_until_complete;
    queue is drained).  */
 static GTY(()) vec<tree, va_gc> *profiles_eager_check_deferred_until_eof;
 
+/* Members a constructor leaves neither in its mem-initializer list nor
+   with a default member initializer (an NSDMI), recorded by emit_mem_
+   initializers (init.cc) instead of being diagnosed there: the front end
+   emits the mem-initializers BEFORE it parses the body, so it cannot
+   tell whether the body assigns the member.  The question is answered
+   where the body is visible, by the same "definitely assigned before any
+   read, on every path to an exit" analysis the [[uninit]] member check
+   already uses (ip_check_deferred_member_initialization, init-profile-
+   gimple.cc).  Each entry is a TREE_LIST: TREE_PURPOSE is the
+   constructor, TREE_VALUE the member.  A GC root, since a collection may
+   happen while an entry waits for its constructor to be gimplified.  */
+static GTY(()) vec<tree, va_gc> *profiles_deferred_member_inits;
+
 static void profiles_eager_check_function_1 (tree fndecl,
 					      bool is_eof_drain = false);
 
@@ -842,20 +855,26 @@ profiles_eager_check_drain_at_eof (void)
      collector could not run, and nothing at function_depth 0 came
      after), then whatever was deferred to here.  */
   profiles_eager_check_drain ();
-  if (vec_safe_is_empty (profiles_eager_check_deferred_until_eof))
-    return;
-
-  profiles_eager_check_active = true;
-  while (!vec_safe_is_empty (profiles_eager_check_deferred_until_eof)
-	 || !vec_safe_is_empty (profiles_eager_check_pending))
+  if (!vec_safe_is_empty (profiles_eager_check_deferred_until_eof))
     {
-      if (!vec_safe_is_empty (profiles_eager_check_deferred_until_eof))
-	profiles_eager_check_function_1
-	  (profiles_eager_check_deferred_until_eof->pop (), /*is_eof_drain=*/true);
-      else
-	profiles_eager_check_function_1 (profiles_eager_check_pending->pop ());
+      profiles_eager_check_active = true;
+      while (!vec_safe_is_empty (profiles_eager_check_deferred_until_eof)
+	     || !vec_safe_is_empty (profiles_eager_check_pending))
+	{
+	  if (!vec_safe_is_empty (profiles_eager_check_deferred_until_eof))
+	    profiles_eager_check_function_1
+	      (profiles_eager_check_deferred_until_eof->pop (),
+	       /*is_eof_drain=*/true);
+	  else
+	    profiles_eager_check_function_1
+	      (profiles_eager_check_pending->pop ());
+	}
+      profiles_eager_check_active = false;
     }
-  profiles_eager_check_active = false;
+  /* Anything still deferred here belongs to a constructor that was never
+     gimplified in this TU; its body is gone, so its check can no longer
+     be answered.  */
+  vec_safe_truncate (profiles_deferred_member_inits, 0);
 }
 
 bool
@@ -876,6 +895,46 @@ profiles_strip_uninit_attributes (tree decl)
   attrs = remove_attribute ("uninitialized", attrs);
   DECL_ATTRIBUTES (decl) = attrs;
   return attrs;
+}
+
+/* Record that CTOR leaves FIELD neither in its mem-initializer list nor
+   with an NSDMI, so the initialization check for FIELD is made where
+   CTOR's body is visible rather than here.  See profiles_deferred_
+   member_inits' own comment.  */
+
+void
+profiles_defer_member_init_check (tree ctor, tree field)
+{
+  gcc_assert (ctor && DECL_P (ctor) && field && DECL_P (field));
+  vec_safe_push (profiles_deferred_member_inits,
+		 build_tree_list (ctor, field));
+}
+
+/* Moves the members whose check was deferred for CTOR into OUT, removing
+   them from the pending list.  True if there were any.  */
+
+bool
+profiles_take_deferred_member_init_checks (tree ctor, vec<tree> *out)
+{
+  if (vec_safe_is_empty (profiles_deferred_member_inits))
+    return false;
+  bool any = false;
+  unsigned int n = profiles_deferred_member_inits->length ();
+  for (unsigned int i = 0; i < n; )
+    {
+      tree entry = (*profiles_deferred_member_inits)[i];
+      if (TREE_PURPOSE (entry) == ctor)
+	{
+	  out->safe_push (TREE_VALUE (entry));
+	  (*profiles_deferred_member_inits)[i]
+	    = (*profiles_deferred_member_inits)[--n];
+	  any = true;
+	  continue;
+	}
+      ++i;
+    }
+  vec_safe_truncate (profiles_deferred_member_inits, n);
+  return any;
 }
 
 bool
