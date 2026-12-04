@@ -1708,7 +1708,13 @@ emit_mem_initializers (tree mem_inits)
      the GIMPLE pass, which checks that the member is definitely
      assigned on every path before any read and before *this is
      exposed (ip_check_deferred_member_initialization, init-profile-
-     gimple.cc).  */
+     gimple.cc).
+
+     A template's own definition never reaches here: finish_mem_
+     initializers (semantics.cc) stores a CTOR_INITIALIZER in the body
+     instead, and emit_mem_initializers runs per instantiation, where
+     this same call defers the instantiated constructor and its
+     instantiated member.  No separate path is needed for templates.  */
   if (profiles_active_p ("std::init"))
     for (tree f = next_aggregate_field (TYPE_FIELDS (current_class_type));
 	 f != NULL_TREE;
@@ -1718,20 +1724,7 @@ emit_mem_initializers (tree mem_inits)
 	  && !profiles_uninit_pointee_p (f)
 	  && !profiles_header_exempt_p (DECL_SOURCE_LOCATION (current_function_decl),
 					"std::init"))
-	{
-	  /* While parsing a template's own definition there is no
-	     instantiated body to look at, and no instantiated member for
-	     the GIMPLE check to find: keep the immediate answer there,
-	     and let each instantiation defer and check its own copy.  */
-	  if (processing_template_decl)
-	    profiles_diagnostic_at (DECL_SOURCE_LOCATION (current_function_decl),
-				    "std::init",
-				    "constructor does not initialize member "
-				    "%qD, which is not marked %<[[uninit]]%>, "
-				    "under the %<std::init%> profile", f);
-	  else
-	    profiles_defer_member_init_check (current_function_decl, f);
-	}
+	profiles_defer_member_init_check (current_function_decl, f);
 }
 
 /* Returns the address of the vtable (i.e., the value that should be
