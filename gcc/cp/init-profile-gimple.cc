@@ -1625,9 +1625,10 @@ ip_compute_dominators (function *fun, auto_vec<bool> *dom)
     for (unsigned h = 0; h < n; ++h)
       (*dom)[x * n + h] = true;
   basic_block entry = ENTRY_BLOCK_PTR_FOR_FN (fun);
+  const unsigned entry_index = entry->index;
   for (unsigned h = 0; h < n; ++h)
-    if (h != entry->index)
-      (*dom)[entry->index * n + h] = false;
+    if (h != entry_index)
+      (*dom)[entry_index * n + h] = false;
 
   auto_vec<bool> row (n);
   row.safe_grow_cleared (n);
