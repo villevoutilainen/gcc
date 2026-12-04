@@ -28,3 +28,30 @@ struct AssignedTooLateForEscape {
   int *p;
   AssignedTooLateForEscape (int **sink) { *sink = p; p = nullptr; }	// { dg-error "does not initialize member" }
 };
+
+// A loop whose trip count is not a constant may not run at all.
+struct LoopMayNotRun {
+  int *p;
+  LoopMayNotRun (int n) { for (int i = 0; i < n; ++i) p = nullptr; }	// { dg-error "does not initialize member" }
+};
+
+// A constant-bounded loop that starts at its bound runs zero times.
+struct LoopRunsZeroTimes {
+  int *p;
+  LoopRunsZeroTimes () { for (int i = 1; i != 1; ++i) p = nullptr; }	// { dg-error "does not initialize member" }
+};
+
+// A path that skips the store on a trip leaves the loop uninitialized.
+struct LoopWithSkippedStore {
+  int *p;
+  // The diagnostic sits on the constructor itself, as for every case here.
+  LoopWithSkippedStore (bool b)	// { dg-error "does not initialize member" }
+  {
+    for (int i = 0; i != 2; ++i)
+      {
+	if (b)
+	  continue;
+	p = nullptr;
+      }
+  }
+};

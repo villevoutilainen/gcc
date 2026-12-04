@@ -27,12 +27,48 @@ struct AssignedBothBranches {
   AssignedBothBranches (bool b) { if (b) p = nullptr; else p = nullptr; }
 };
 
-// A loop whose body may not run is not proved, by design: the check is
-// a structural dominance test, so 'for (int i = 0; i != n; ++i) p = ...'
-// stays conservatively diagnosed.  'do ... while' has no such path.
+// A loop that provably runs at least once has no exit from its first
+// test, so a store in its body dominates every path out.
 struct AssignedInDoWhile {
   int *p;
   AssignedInDoWhile () { do { p = nullptr; } while (false); }
+};
+
+struct AssignedInConstantFor {
+  int *p;
+  int *q;
+  AssignedInConstantFor ()
+  {
+    for (int i = 0; i != 1; ++i)
+      p = nullptr;
+    for (int i = 0; i < 3; ++i)
+      q = nullptr;
+  }
+};
+
+// The inner loop's exit is only what makes the outer one provable, so
+// the closure has to iterate to a fixpoint.
+struct AssignedInNestedFor {
+  int *p;
+  AssignedInNestedFor ()
+  {
+    for (int i = 0; i != 1; ++i)
+      for (int j = 0; j != 1; ++j)
+	p = nullptr;
+  }
+};
+
+struct AssignedInWhile {
+  int *p;
+  AssignedInWhile ()
+  {
+    int i = 0;
+    while (i != 5)
+      {
+	p = nullptr;
+	++i;
+      }
+  }
 };
 
 struct ExplicitlyUninit {
@@ -45,9 +81,16 @@ void ok (bool b)
   AssignedInBody a;
   AssignedBothBranches c (b);
   AssignedInDoWhile d;
+  AssignedInConstantFor e2;
+  AssignedInNestedFor e3;
+  AssignedInWhile f2;
   ExplicitlyUninit e;
   use (a.p);
   use (c.p);
   use (d.p);
+  use (e2.p);
+  use (e2.q);
+  use (e3.p);
+  use (f2.p);
   use (e.p);
 }

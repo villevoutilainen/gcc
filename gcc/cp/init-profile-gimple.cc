@@ -713,6 +713,12 @@ struct ip_reach_info
      one statement in the INIT_STMTS the info was computed for.  */
   auto_vec<bool> block_in;
   auto_vec<bool> block_out;
+
+  /* TRUE for a block that contains a statement in INIT_STMTS: every path
+     through such a block runs it.  (Needed by ip_exit_dominated_by_
+     init_p's exact reachability answer; the dataflow above only keeps
+     its aggregated form in block_out.)  */
+  auto_vec<bool> block_has_init;
 };
 
 static void
@@ -723,10 +729,9 @@ ip_compute_reach_info (function *fun, vec<gimple *> &init_stmts,
   info->block_in.safe_grow_cleared (n);
   info->block_out.safe_grow_cleared (n);
 
-  auto_vec<bool> block_has_init (n);
-  block_has_init.safe_grow_cleared (n);
+  info->block_has_init.safe_grow_cleared (n);
   for (unsigned i = 0; i < init_stmts.length (); ++i)
-    block_has_init[gimple_bb (init_stmts[i])->index] = true;
+    info->block_has_init[gimple_bb (init_stmts[i])->index] = true;
 
   bool changed = true;
   while (changed)
@@ -750,7 +755,8 @@ ip_compute_reach_info (function *fun, vec<gimple *> &init_stmts,
 	      changed = true;
 	    }
 
-	  bool out = info->block_in[bb->index] || block_has_init[bb->index];
+	  bool out = (info->block_in[bb->index]
+		      || info->block_has_init[bb->index]);
 	  if (out && !info->block_out[bb->index])
 	    {
 	      info->block_out[bb->index] = true;
@@ -1593,6 +1599,358 @@ ip_block_dominated_by_init_p (basic_block bb, const ip_reach_info &info)
   return info.block_out[bb->index];
 }
 
+/* Dominance, for deciding a loop header's latches.  The pass has no
+   dominator pass to consult this early, and the must-reach dataflow above
+   cannot answer the question: a block in a loop wants its own
+   predecessor's state, which the back edge never supplies, so nothing
+   inside a loop is ever "reached" through the loop's own header -- an
+   inner loop would hide an outer one completely.  So compute the classic
+   iterative dominator sets: every block starts as dominated by all,
+   except the entry, which dominates only itself, and each round
+   intersects the predecessors' sets and adds the block.  DOM is a
+   row-major N x N table, DOM[X * N + H] meaning "H dominates X".  Nontrivial
+   functions only; beyond a modest size the table would cost more than
+   the precision is worth, and the answer is simply "no".  */
+
+static constexpr unsigned ip_max_dominator_blocks = 2048;
+
+static bool
+ip_compute_dominators (function *fun, auto_vec<bool> *dom)
+{
+  unsigned n = last_basic_block_for_fn (fun);
+  if (n == 0 || n > ip_max_dominator_blocks)
+    return false;
+  dom->safe_grow_cleared (n * n);
+  for (unsigned x = 0; x < n; ++x)
+    for (unsigned h = 0; h < n; ++h)
+      (*dom)[x * n + h] = true;
+  basic_block entry = ENTRY_BLOCK_PTR_FOR_FN (fun);
+  for (unsigned h = 0; h < n; ++h)
+    if (h != entry->index)
+      (*dom)[entry->index * n + h] = false;
+
+  auto_vec<bool> row (n);
+  row.safe_grow_cleared (n);
+  bool changed = true;
+  /* The sets only ever shrink, so this terminates on its own; the cap is
+     for the pathological case, and gives up rather than report a set that
+     is still too large -- an over-approximation would make a block look
+     dominated when it is not, and cutting a loop exit on that is unsound.
+     Reducible control flow (everything the front end produces here)
+     settles in a couple of passes.  */
+  unsigned rounds = 0;
+  while (changed)
+    {
+      if (++rounds > 2 * n + 8)
+	return false;
+      changed = false;
+      basic_block b;
+      FOR_EACH_BB_FN (b, fun)
+	{
+	  if (b == entry)
+	    continue;
+	  for (unsigned h = 0; h < n; ++h)
+	    row[h] = true;
+	  edge p;
+	  edge_iterator pi;
+	  FOR_EACH_EDGE (p, pi, b->preds)
+	    for (unsigned h = 0; h < n; ++h)
+	      if (!(*dom)[p->src->index * n + h])
+		row[h] = false;
+	  row[b->index] = true;
+	  for (unsigned h = 0; h < n; ++h)
+	    if (row[h] != (*dom)[b->index * n + h])
+	      {
+		(*dom)[b->index * n + h] = row[h];
+		changed = true;
+	      }
+	}
+    }
+  return true;
+}
+
+/* True if H dominates X, per IP_COMPUTE_DOMINATORS' table.  */
+
+static bool
+ip_dominates_p (const auto_vec<bool> &dom, unsigned n, basic_block h,
+		basic_block x)
+{
+  return dom[x->index * n + h->index];
+}
+
+/* The dominance table for the function being checked, computed at most
+   once: every exit edge that needs it asks again, and constructors in
+   particular can have several.  ip_check_function drops it when it moves
+   to another function, so the table is never consulted across two.  */
+
+static function *ip_dom_fun;
+static auto_vec<bool> ip_dom_table;
+static unsigned ip_dom_n;
+static bool ip_dom_ready;
+
+static const auto_vec<bool> *
+ip_dominators_for (function *fun, unsigned *n)
+{
+  if (ip_dom_fun != fun)
+    {
+      ip_dom_fun = fun;
+      ip_dom_table.release ();
+      ip_dom_n = last_basic_block_for_fn (fun);
+      ip_dom_ready = ip_compute_dominators (fun, &ip_dom_table);
+    }
+  *n = ip_dom_n;
+  return ip_dom_ready ? &ip_dom_table : NULL;
+}
+
+/* The value OP has when the loop whose header is HEADER is entered --
+   on the edges into HEADER whose sources are not in LATCHES -- if that
+   value is a constant, else NULL_TREE.  Follows SSA copies and
+   HEADER's own PHI nodes, and gives up, conservatively, on anything
+   else (a parameter, a load, a computed value that happens not to
+   fold).  DEPTH bounds the walk through nested PHIs.  */
+
+static tree
+ip_loop_entry_const (tree op, basic_block header, bitmap latches, int depth)
+{
+  if (!op || depth > 8)
+    return NULL_TREE;
+  if (TREE_CODE (op) == INTEGER_CST)
+    return op;
+  if (TREE_CODE (op) != SSA_NAME)
+    return NULL_TREE;
+  gimple *def = SSA_NAME_DEF_STMT (op);
+  if (gphi *phi = dyn_cast <gphi *> (def))
+    {
+      if (gimple_bb (def) != header)
+	return NULL_TREE;
+      tree value = NULL_TREE;
+      edge e;
+      edge_iterator ei;
+      FOR_EACH_EDGE (e, ei, header->preds)
+	{
+	  if (bitmap_bit_p (latches, e->src->index))
+	    continue;
+	  tree v = ip_loop_entry_const (PHI_ARG_DEF_FROM_EDGE (phi, e),
+					header, latches, depth + 1);
+	  if (!v)
+	    return NULL_TREE;
+	  if (value && !operand_equal_p (value, v, 0))
+	    return NULL_TREE;
+	  value = v;
+	}
+      return value;
+    }
+  if (is_gimple_assign (def) && gimple_assign_single_p (def))
+    return ip_loop_entry_const (gimple_assign_rhs1 (def), header, latches,
+				depth + 1);
+  return NULL_TREE;
+}
+
+/* True if the exit edge E out of the loop header HEADER can only be
+   taken after at least one trip around the loop: the condition ending
+   HEADER holds when the loop is entered, on every entry edge, so the
+   first test cannot leave the loop.  LATCHES names HEADER's latches.
+   Only integer comparisons of two values it can resolve to constants
+   are considered.  */
+
+static bool
+ip_loop_exit_needs_a_trip_p (basic_block header, edge e, bitmap latches)
+{
+  if (e->flags & EDGE_FAKE)
+    return false;
+  gimple_stmt_iterator gsi = gsi_last_nondebug_bb (header);
+  if (gsi_end_p (gsi))
+    return false;
+  gcond *cond = dyn_cast <gcond *> (gsi_stmt (gsi));
+  if (!cond)
+    return false;
+  tree a = ip_loop_entry_const (gimple_cond_lhs (cond), header, latches, 0);
+  tree b = ip_loop_entry_const (gimple_cond_rhs (cond), header, latches, 0);
+  if (!a || !b
+      || !INTEGRAL_TYPE_P (TREE_TYPE (a))
+      || !INTEGRAL_TYPE_P (TREE_TYPE (b))
+      || TYPE_UNSIGNED (TREE_TYPE (a)) != TYPE_UNSIGNED (TREE_TYPE (b)))
+    return false;
+  widest_int wa = wi::to_widest (a);
+  widest_int wb = wi::to_widest (b);
+  const signop sgn = TYPE_SIGN (TREE_TYPE (a));
+  bool holds;
+  switch (gimple_cond_code (cond))
+    {
+    case EQ_EXPR:
+      holds = wi::eq_p (wa, wb);
+      break;
+    case NE_EXPR:
+      holds = !wi::eq_p (wa, wb);
+      break;
+    case LT_EXPR:
+      holds = wi::lt_p (wa, wb, sgn);
+      break;
+    case LE_EXPR:
+      holds = wi::le_p (wa, wb, sgn);
+      break;
+    case GT_EXPR:
+      holds = wi::lt_p (wb, wa, sgn);
+      break;
+    case GE_EXPR:
+      holds = wi::le_p (wb, wa, sgn);
+      break;
+    default:
+      return false;
+    }
+  /* The edge is taken when the condition has E's own polarity; the loop
+     body runs -- so the loop runs at least once -- otherwise.  */
+  const bool exit_on_true = (e->flags & EDGE_TRUE_VALUE) != 0;
+  return holds != exit_on_true;
+}
+
+/* Records in OUT every block reachable from the function's entry
+   without passing through a block in INFO's block_has_init -- i.e. along
+   a path that has not stored yet.  A block that stores is not entered at
+   all: every path through it is cured, which is precisely what this
+   question asks about.  CUTS, when non-null, names edges to ignore: the
+   exits of loops known to run at least once (see
+   ip_exit_dominated_by_init_p).  */
+
+static void
+ip_store_free_reach (function *fun, const ip_reach_info &info,
+		     vec<edge> *cuts, bitmap out)
+{
+  auto_bitmap seen;
+  auto_vec<basic_block> work;
+  basic_block entry = ENTRY_BLOCK_PTR_FOR_FN (fun);
+  bitmap_set_bit (seen, entry->index);
+  work.safe_push (entry);
+  while (!work.is_empty ())
+    {
+      basic_block bb = work.pop ();
+      bitmap_set_bit (out, bb->index);
+      edge e;
+      edge_iterator ei;
+      FOR_EACH_EDGE (e, ei, bb->succs)
+	{
+	  basic_block dest = e->dest;
+	  if (dest == EXIT_BLOCK_PTR_FOR_FN (fun))
+	    {
+	      bitmap_set_bit (out, dest->index);
+	      continue;
+	    }
+	  if (info.block_has_init[dest->index])
+	    continue;
+	  bool cut = false;
+	  if (cuts)
+	    for (edge c : *cuts)
+	      if (c == e)
+		{
+		  cut = true;
+		  break;
+		}
+	  if (cut || !bitmap_set_bit (seen, dest->index))
+	    continue;
+	  work.safe_push (dest);
+	}
+    }
+}
+
+/* True if every path from the function's entry to the exit edge E
+   passes through an initializing statement: ip_block_dominated_by_init_p's
+   block-level answer, extended over the one case a block-level must-reach
+   dataflow cannot see -- a loop that provably runs at least once.
+
+   In "for (i = 0; i != 1; ++i) p = ...;" the header's test runs before
+   the body, so the store never dominates anything after the loop.  If the
+   loop must run, though, its exit cannot be taken on the first test: any
+   path that leaves through it has been round the loop, and if no
+   store-free trip exists (no latch is reachable without a store), every
+   such path stored.  So the answer is graph reachability out of the entry
+   that may not pass a store, with those loop exits treated as closed.
+
+   One pass is not enough: closing an inner loop's exit can be what makes
+   an outer loop have no store-free trip (the only way to its latch was
+   out of the inner loop, which never stored).  So the two steps repeat
+   until no new exit is closed.  Each closure is justified against what
+   was open when it was made, and closing only removes paths, so the
+   justification cannot lapse; the edges are finite, so this terminates.
+   A store-free path to E found by any round returns false at once.  */
+
+static bool
+ip_exit_dominated_by_init_p (function *fun, edge e,
+			     const ip_reach_info &info)
+{
+  if (ip_block_dominated_by_init_p (e->src, info))
+    return true;
+
+  unsigned n;
+  const auto_vec<bool> *dom = ip_dominators_for (fun, &n);
+  if (!dom)
+    return false;
+
+  auto_vec<edge> cuts;
+  bool changed = true;
+  while (changed)
+    {
+      auto_bitmap free;
+      ip_store_free_reach (fun, info, &cuts, free);
+      if (!bitmap_bit_p (free, e->src->index))
+	return true;
+
+      changed = false;
+      basic_block b;
+      FOR_EACH_BB_FN (b, fun)
+	{
+	  gimple_stmt_iterator gsi = gsi_last_nondebug_bb (b);
+	  if (gsi_end_p (gsi) || !is_a <gcond *> (gsi_stmt (gsi)))
+	    continue;
+
+	  /* B's latches: predecessors it dominates.  (A block that is its
+	     own latch -- a self loop -- is no use here: if the test and
+	     the store were the same block, block_out above would have
+	     answered.)  */
+	  auto_bitmap latches;
+	  bool any = false;
+	  edge p;
+	  edge_iterator pi;
+	  FOR_EACH_EDGE (p, pi, b->preds)
+	    if (p->src != b && ip_dominates_p (*dom, n, b, p->src))
+	      {
+		bitmap_set_bit (latches, p->src->index);
+		any = true;
+	      }
+	  if (!any)
+	    continue;
+
+	  /* A latch reachable without a store means a store-free trip, and
+	     then leaving through the exit proves nothing.  */
+	  bool store_free_trip = false;
+	  unsigned i;
+	  bitmap_iterator bi;
+	  EXECUTE_IF_SET_IN_BITMAP (latches, 0, i, bi)
+	    if (bitmap_bit_p (free, i))
+	      {
+		store_free_trip = true;
+		break;
+	      }
+	  if (store_free_trip)
+	    continue;
+
+	  /* Close the exits: the successors this loop's condition can only
+	     reach after a trip.  (The successor the condition takes when
+	     the loop is entered is not one of them, by construction of the
+	     test; so a branch into the body is never closed.)  */
+	  edge s;
+	  edge_iterator si;
+	  FOR_EACH_EDGE (s, si, b->succs)
+	    if (!cuts.contains (s)
+		&& ip_loop_exit_needs_a_trip_p (b, s, latches))
+	      {
+		cuts.safe_push (s);
+		changed = true;
+	      }
+	}
+    }
+  return false;
+}
+
 /* P4222 Phase 4d (S5.1-S5.3): the constructor-body counterpart of
    ip_check_address_taken_var, for a single [[uninit]]/[[ref_to_uninit]]-
    marked FIELD of the class THIS_PARM constructs.  Phase 4b's own
@@ -1699,7 +2057,7 @@ ip_check_constructor_member (function *fun, tree this_parm, tree field)
     {
       if (e->flags & EDGE_EH)
 	continue;
-      if (!ip_block_dominated_by_init_p (e->src, info))
+      if (!ip_exit_dominated_by_init_p (fun, e, info))
 	{
 	  exit_ok = false;
 	  break;
@@ -1775,7 +2133,7 @@ ip_check_deferred_member_initialization (function *fun, tree this_parm,
 	  edge_iterator ei;
 	  FOR_EACH_EDGE (e, ei, EXIT_BLOCK_PTR_FOR_FN (fun)->preds)
 	    if (!(e->flags & EDGE_EH)
-		&& !ip_block_dominated_by_init_p (e->src, info))
+		&& !ip_exit_dominated_by_init_p (fun, e, info))
 	      {
 		initialized = false;
 		break;
@@ -1962,7 +2320,7 @@ ip_check_must_init_param (function *fun, tree param)
     {
       if (e->flags & EDGE_EH)
 	continue;
-      if (!ip_block_dominated_by_init_p (e->src, info))
+      if (!ip_exit_dominated_by_init_p (fun, e, info))
 	{
 	  exit_ok = false;
 	  break;
@@ -2892,6 +3250,13 @@ ip_forget_subobject_writes (function *fun)
 static unsigned int
 ip_check_function (function *fun)
 {
+  /* The dominance table ip_exit_dominated_by_init_p consults is only
+     ever the current function's: drop whatever the previous one left
+     (ip_dominators_for also checks the function pointer, this makes the
+     reset explicit where the pass moves on).  */
+  ip_dom_fun = NULL;
+  ip_dom_table.release ();
+
   /* One cache per function, shared across every statement's own
      flavor-consistency check -- a given [[uninit]] variable/field's
      own init_stmts/reach info don't change mid-pass, so this is
