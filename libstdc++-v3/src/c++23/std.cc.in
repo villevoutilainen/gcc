@@ -1127,6 +1127,13 @@ export namespace std
   using std::noop_coroutine_promise;
   using std::suspend_always;
   using std::suspend_never;
+#ifdef __glibcxx_frame_cb
+  using std::frame_cb;
+  using std::frame_cb_target;
+#ifdef __glibcxx_frame_cb_transfer
+  using std::frame_cb_transfer_target;
+#endif
+#endif
 }
 #endif // __cpp_lib_coroutine
 
