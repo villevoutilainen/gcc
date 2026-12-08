@@ -71,6 +71,56 @@ struct AssignedInWhile {
   }
 };
 
+struct AssignedInWhileTrueBreak {
+  int *p;
+  AssignedInWhileTrueBreak ()
+  {
+    while (true)
+      {
+	p = nullptr;
+	break;
+      }
+  }
+};
+
+struct ReadAfterMustRunLoop {
+  int *p;
+  ReadAfterMustRunLoop ()
+  {
+    for (int i = 0; i != 1; ++i)
+      p = nullptr;
+    use (p);
+  }
+};
+
+struct EmptyBase { EmptyBase (); };
+struct NonEmptyBase { int b; NonEmptyBase (); };
+struct VBase { int v; VBase (); };
+struct MemberObj { int x; MemberObj (); };
+extern void inspect (const void *);
+
+struct SubobjectsAndCallAfterInit : EmptyBase, NonEmptyBase, virtual VBase {
+  MemberObj m;
+  int *p;
+  void helper () { use (p); }
+  SubobjectsAndCallAfterInit ()
+  {
+    SubobjectsAndCallAfterInit *self = this;
+    (void) self;
+    p = nullptr;
+    helper ();
+    inspect (this);
+  }
+};
+
+void must_init_read_after_loop (int *p [[must_init]])
+{
+  for (int i = 0; i != 1; ++i)
+    *p = 42;
+  int x = *p;
+  (void) x;
+}
+
 struct ExplicitlyUninit {
   int *p [[uninit]];
   ExplicitlyUninit () {}
@@ -84,6 +134,9 @@ void ok (bool b)
   AssignedInConstantFor e2;
   AssignedInNestedFor e3;
   AssignedInWhile f2;
+  AssignedInWhileTrueBreak f3;
+  ReadAfterMustRunLoop g;
+  SubobjectsAndCallAfterInit h;
   ExplicitlyUninit e;
   use (a.p);
   use (c.p);
@@ -92,5 +145,8 @@ void ok (bool b)
   use (e2.q);
   use (e3.p);
   use (f2.p);
+  use (f3.p);
+  use (g.p);
+  use (h.p);
   use (e.p);
 }

@@ -8,6 +8,7 @@
 [[profiles::enforce(std::init)]];
 
 extern void use (int *);
+extern void inspect (const void *);
 
 struct NeverAssigned {
   int *p;
@@ -53,5 +54,102 @@ struct LoopWithSkippedStore {
 	  continue;
 	p = nullptr;
       }
+  }
+};
+
+struct LoopWithBreakBeforeStore {
+  int *p;
+  LoopWithBreakBeforeStore (bool b)	// { dg-error "does not initialize member" }
+  {
+    for (int i = 0; i != 1; ++i)
+      {
+	if (b)
+	  break;
+	p = nullptr;
+      }
+  }
+};
+
+struct LoopWithReturnBeforeStore {
+  int *p;
+  LoopWithReturnBeforeStore (bool b)	// { dg-error "does not initialize member" }
+  {
+    for (int i = 0; i != 1; ++i)
+      {
+	if (b)
+	  return;
+	p = nullptr;
+      }
+  }
+};
+
+struct WhileTrueBreakBeforeStore {
+  int *p;
+  WhileTrueBreakBeforeStore (bool b)	// { dg-error "does not initialize member" }
+  {
+    while (true)
+      {
+	if (b)
+	  break;
+	p = nullptr;
+	break;
+      }
+  }
+};
+
+struct ExposeThisMemberCall {
+  int *p;
+  void read_p () { use (p); }
+  ExposeThisMemberCall ()	// { dg-error "does not initialize member" }
+  {
+    read_p ();
+    p = nullptr;
+  }
+};
+
+struct ExposeThisVirtualCall {
+  int *p;
+  virtual void vf ();
+  ExposeThisVirtualCall ()	// { dg-error "does not initialize member" }
+  {
+    vf ();
+    p = nullptr;
+  }
+};
+
+struct ExposeThisPtr {
+  int *p;
+  ExposeThisPtr ()	// { dg-error "does not initialize member" }
+  {
+    inspect (this);
+    p = nullptr;
+  }
+};
+
+struct ExposeThisAlias {
+  int *p;
+  ExposeThisAlias ()	// { dg-error "does not initialize member" }
+  {
+    ExposeThisAlias *self = this;
+    inspect (self);
+    p = nullptr;
+  }
+};
+
+struct ExposeThisStored {
+  int *p;
+  ExposeThisStored (void **sink)	// { dg-error "does not initialize member" }
+  {
+    *sink = this;
+    p = nullptr;
+  }
+};
+
+struct ExposeWholeThisCopy {
+  int *p;
+  ExposeWholeThisCopy (ExposeWholeThisCopy *dst)	// { dg-error "does not initialize member" }
+  {
+    *dst = *this;
+    p = nullptr;
   }
 };
