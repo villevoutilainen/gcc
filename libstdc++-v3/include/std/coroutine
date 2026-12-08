@@ -38,6 +38,7 @@
 #pragma GCC diagnostic ignored "-Winvalid-specialization"
 
 #define __glibcxx_want_coroutine
+#define __glibcxx_want_frame_cb
 #include <bits/version.h>
 
 #if !__cpp_impl_coroutine
@@ -324,6 +325,80 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
   {
     return noop_coroutine_handle();
   }
+
+#ifdef __glibcxx_frame_cb // C++ >= 20 && GCC's coroutine frame ABI
+  // D4126 (P4126R2) "A Universal Continuation Model": a resumable
+  // coroutine_handle<> that is not backed by a coroutine frame, so that
+  // non-coroutine code can await an awaitable without allocating a
+  // trampoline coroutine.  Not in any working draft; an extension.
+
+  class frame_cb;
+
+  /// @cond undocumented
+  // Checked by specialization rather than by comparing with nullptr,
+  // so the constraint stays a constant expression under
+  // -fsanitize=undefined.
+  template<auto _Fn>
+    inline constexpr bool __frame_cb_fn_nonnull = true;
+  template<>
+    inline constexpr bool
+    __frame_cb_fn_nonnull<static_cast<void (*)(frame_cb*)>(nullptr)> = false;
+  template<>
+    inline constexpr bool
+    __frame_cb_fn_nonnull<static_cast<void (*)(frame_cb*) noexcept>(nullptr)>
+      = false;
+  /// @endcond
+
+  /// Binds the functions a frame_cb's handle dispatches to.
+  template<void (*_Resume)(frame_cb*), void (*_Destroy)(frame_cb*) noexcept>
+    requires __frame_cb_fn_nonnull<_Resume> && __frame_cb_fn_nonnull<_Destroy>
+    struct frame_cb_target { };
+
+  /** A base class whose handle() is a coroutine_handle<> that calls
+   *  Resume(this) on resume() and Destroy(this) on destroy().
+   *
+   *  The handle is never done(), has no promise, and stays valid until
+   *  destroy() is called or a callback ends the object's lifetime.
+   */
+  class frame_cb
+  {
+    // This is GCC's coroutine frame prefix: __builtin_coro_resume and
+    // __builtin_coro_destroy call the first and second pointer with the
+    // frame address, and __builtin_coro_done tests the first pointer for
+    // null, which ours never is.  The noop coroutine frame relies on the
+    // same layout.
+    using __fn_type = void (*)(void*);
+    __fn_type _M_resume;
+    __fn_type _M_destroy;
+
+    template<void (*_Resume)(frame_cb*)>
+      static void
+      _S_resume(void* __fr)
+      { _Resume(static_cast<frame_cb*>(__fr)); }
+
+    template<void (*_Destroy)(frame_cb*) noexcept>
+      static void
+      _S_destroy(void* __fr) noexcept
+      { _Destroy(static_cast<frame_cb*>(__fr)); }
+
+  protected:
+    ~frame_cb() = default;
+
+  public:
+    template<void (*_Resume)(frame_cb*), void (*_Destroy)(frame_cb*) noexcept>
+      explicit constexpr
+      frame_cb(frame_cb_target<_Resume, _Destroy>) noexcept
+      : _M_resume(&_S_resume<_Resume>), _M_destroy(&_S_destroy<_Destroy>)
+      { }
+
+    frame_cb(const frame_cb&) = delete;
+    frame_cb& operator=(const frame_cb&) = delete;
+
+    [[nodiscard]] coroutine_handle<>
+    handle() noexcept
+    { return coroutine_handle<>::from_address(this); }
+  };
+#endif // __glibcxx_frame_cb
 
   // 17.12.5 Trivial awaitables
   /// [coroutine.trivial.awaitables]

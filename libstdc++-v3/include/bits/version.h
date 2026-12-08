@@ -208,6 +208,15 @@
 #endif /* !defined(__cpp_lib_coroutine) */
 #undef __glibcxx_want_coroutine
 
+#if !defined(__cpp_lib_frame_cb)
+# if (__cplusplus >= 202002L) && (__cpp_impl_coroutine && !defined(__clang__))
+#  define __glibcxx_frame_cb 202612L
+#  if defined(__glibcxx_want_all) || defined(__glibcxx_want_frame_cb)
+#  endif
+# endif
+#endif /* !defined(__cpp_lib_frame_cb) */
+#undef __glibcxx_want_frame_cb
+
 #if !defined(__cpp_lib_exchange_function)
 # if (__cplusplus >= 201402L)
 #  define __glibcxx_exchange_function 201304L

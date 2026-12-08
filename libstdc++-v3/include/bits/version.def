@@ -178,6 +178,20 @@ ftms = {
 };
 
 ftms = {
+  // Unofficial macro for std::frame_cb (D4126/P4126R2, not yet in any
+  // working draft).  Only GCC's own coroutine frame ABI is supported:
+  // Clang lowers coroutine resumption to an internal calling convention
+  // and needs compiler help to build a matching thunk.
+  name = frame_cb;
+  values = {
+    v = 202612;
+    cxxmin = 20;
+    extra_cond = "__cpp_impl_coroutine && !defined(__clang__)";
+    no_stdname = yes;
+  };
+};
+
+ftms = {
   name = exchange_function;
   values = {
     v = 201304;
