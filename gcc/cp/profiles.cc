@@ -694,26 +694,9 @@ profiles_eager_check_function_1 (tree fndecl, bool is_eof_drain)
   if (DECL_LANG_SPECIFIC (fndecl) && DECL_MODULE_IMPORT_P (fndecl))
     return;
 
-  /* A function usable in a constant expression must keep its
-     DECL_SAVED_TREE around for as long as the rest of the translation
-     unit might still need to constant-evaluate a call to it -- which
-     gimplification (below, via cgraph_node::analyze) permanently
-     discards, storing only the GIMPLE form instead.  Ordinarily that
-     is fine: unmodified GCC only gimplifies this early once nothing
-     later in the TU could still need the GENERIC tree (at end of
-     compilation).  Doing it here, mid-parse, is not fine -- confirmed
-     empirically: eagerly analyzing a function as unrelated to any
-     user code as std::partial_ordering::_M_reverse() (constexpr,
-     always-inline, defined in <compare>, transitively pulled in by
-     <memory>/<utility>) reliably ICEs the moment anything later in
-     the same TU constant-evaluates a call to it (cxx_eval_call_
-     expression's own "gcc_assert (at_eof >= 3 && ctx->quiet)",
-     constexpr.cc -- at_eof < 3 this early, so the assert fires
-     instead of the quiet, at-eof-only failure it guards).  A
-     non-constexpr function can never appear in a constant expression
-     at all, so this restriction costs nothing for the ordinary,
-     runtime-only functions both profiles actually diagnose.  */
-  if (DECL_DECLARED_CONSTEXPR_P (fndecl))
+  /* Skip consteval functions: they never execute at runtime and
+     expand_or_defer_fn discards their bodies immediately.  */
+  if (DECL_IMMEDIATE_FUNCTION_P (fndecl))
     return;
 
   /* Nothing on this function's own body could ever be diagnosed
@@ -769,12 +752,11 @@ profiles_eager_check_function_1 (tree fndecl, bool is_eof_drain)
        same decl).  */
     return;
 
-  /* See profiles_eager_check_deferred_until_eof's own comment above for
-     the full rationale.  IS_EOF_DRAIN is true only when profiles_eager_
-     check_drain_at_eof is the one calling this, i.e. we ARE already at
-     that safe point -- process it for real rather than deferring it
-     right back to the same queue.  */
-  if (vague_linkage_p (fndecl) && !is_eof_drain)
+  /* Defer constexpr and vague-linkage functions until at_eof == 3 so
+     gimplification does not clobber DECL_SAVED_TREE while constant
+     evaluation or deferred_fns linkage resolution still needs it.  */
+  if ((DECL_DECLARED_CONSTEXPR_P (fndecl) || vague_linkage_p (fndecl))
+      && !is_eof_drain)
     {
       vec_safe_push (profiles_eager_check_deferred_until_eof, fndecl);
       return;
