@@ -22,3 +22,24 @@ struct cb : std::frame_cb
 };
 
 constinit cb global;
+
+// The transfer form's must-tail call has to survive UBSan instrumentation:
+// constant-initializing the object instantiates the resume function.
+std::coroutine_handle<> rt(std::frame_cb*) { return std::noop_coroutine(); }
+
+template<std::coroutine_handle<> (*R)(std::frame_cb*),
+	 void (*D)(std::frame_cb*) noexcept>
+  concept transfer_bindable
+    = requires { std::frame_cb_transfer_target<R, D>{}; };
+
+static_assert(transfer_bindable<&rt, &d>);
+static_assert(!transfer_bindable<nullptr, &d>);
+static_assert(!transfer_bindable<&rt, nullptr>);
+
+struct transfer_cb : std::frame_cb
+{
+  constexpr transfer_cb()
+  : std::frame_cb(std::frame_cb_transfer_target<&rt, &d>{}) { }
+};
+
+constinit transfer_cb global_transfer;

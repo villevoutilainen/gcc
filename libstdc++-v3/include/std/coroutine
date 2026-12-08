@@ -347,12 +347,37 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
     inline constexpr bool
     __frame_cb_fn_nonnull<static_cast<void (*)(frame_cb*) noexcept>(nullptr)>
       = false;
+  template<>
+    inline constexpr bool
+    __frame_cb_fn_nonnull<static_cast<coroutine_handle<> (*)(frame_cb*)>(
+			    nullptr)> = false;
+  template<>
+    inline constexpr bool
+    __frame_cb_fn_nonnull<static_cast<coroutine_handle<> (*)(frame_cb*)
+				      noexcept>(nullptr)> = false;
   /// @endcond
 
   /// Binds the functions a frame_cb's handle dispatches to.
   template<void (*_Resume)(frame_cb*), void (*_Destroy)(frame_cb*) noexcept>
     requires __frame_cb_fn_nonnull<_Resume> && __frame_cb_fn_nonnull<_Destroy>
     struct frame_cb_target { };
+
+#if __has_cpp_attribute(gnu::musttail)
+# define __glibcxx_frame_cb_transfer 1
+  /** Like frame_cb_target, but Resume returns the coroutine to run next,
+   *  which the handle resumes as a guaranteed tail call, the way a
+   *  symmetric transfer from await_suspend does.  A chain of synchronous
+   *  completions through such callbacks therefore runs in constant stack.
+   *
+   *  Resume must return a valid handle; return noop_coroutine() to go back
+   *  to whoever resumed this one.  This form is a libstdc++ extension
+   *  answering D4126's open question about a return-handle channel.
+   */
+  template<coroutine_handle<> (*_Resume)(frame_cb*),
+	   void (*_Destroy)(frame_cb*) noexcept>
+    requires __frame_cb_fn_nonnull<_Resume> && __frame_cb_fn_nonnull<_Destroy>
+    struct frame_cb_transfer_target { };
+#endif
 
   /** A base class whose handle() is a coroutine_handle<> that calls
    *  Resume(this) on resume() and Destroy(this) on destroy().
@@ -381,6 +406,20 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       _S_destroy(void* __fr) noexcept
       { _Destroy(static_cast<frame_cb*>(__fr)); }
 
+#ifdef __glibcxx_frame_cb_transfer
+    // Resume the returned coroutine as a must-tail call, so this frame is
+    // gone before the next one runs.  The call goes through the resume
+    // slot directly; that is what __builtin_coro_resume lowers to.
+    template<coroutine_handle<> (*_Resume)(frame_cb*)>
+      static void
+      _S_resume_transfer(void* __fr)
+      {
+	void* __next = _Resume(static_cast<frame_cb*>(__fr)).address();
+	__fn_type __fn = *static_cast<__fn_type*>(__next);
+	[[gnu::musttail]] return __fn(__next);
+      }
+#endif
+
   protected:
     ~frame_cb() = default;
 
@@ -390,6 +429,16 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       frame_cb(frame_cb_target<_Resume, _Destroy>) noexcept
       : _M_resume(&_S_resume<_Resume>), _M_destroy(&_S_destroy<_Destroy>)
       { }
+
+#ifdef __glibcxx_frame_cb_transfer
+    template<coroutine_handle<> (*_Resume)(frame_cb*),
+	     void (*_Destroy)(frame_cb*) noexcept>
+      explicit constexpr
+      frame_cb(frame_cb_transfer_target<_Resume, _Destroy>) noexcept
+      : _M_resume(&_S_resume_transfer<_Resume>),
+	_M_destroy(&_S_destroy<_Destroy>)
+      { }
+#endif
 
     frame_cb(const frame_cb&) = delete;
     frame_cb& operator=(const frame_cb&) = delete;

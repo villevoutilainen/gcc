@@ -12,6 +12,10 @@ void d_throwing(std::frame_cb*) { }
 std::frame_cb_target<nullptr, &d> null_resume; // { dg-error "constraint|template constraint failure" }
 std::frame_cb_target<&r, nullptr> null_destroy; // { dg-error "constraint|template constraint failure" }
 
+std::coroutine_handle<> rt(std::frame_cb*) { return std::noop_coroutine(); }
+std::frame_cb_transfer_target<nullptr, &d> null_transfer_resume; // { dg-error "constraint|template constraint failure" }
+std::frame_cb_transfer_target<&rt, nullptr> null_transfer_destroy; // { dg-error "constraint|template constraint failure" }
+
 // Destroy must be noexcept.
 std::frame_cb_target<&r, &d_throwing> throwing_destroy; // { dg-error "could not convert|conversion" }
 
