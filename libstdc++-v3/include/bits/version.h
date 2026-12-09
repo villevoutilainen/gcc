@@ -837,6 +837,15 @@
 #endif /* !defined(__cpp_lib_memory_resource) */
 #undef __glibcxx_want_memory_resource
 
+#if !defined(__cpp_lib_frame_allocator)
+# if (__cplusplus >= 201703L) && _GLIBCXX_HOSTED
+#  define __glibcxx_frame_allocator 202612L
+#  if defined(__glibcxx_want_all) || defined(__glibcxx_want_frame_allocator)
+#  endif
+# endif
+#endif /* !defined(__cpp_lib_frame_allocator) */
+#undef __glibcxx_want_frame_allocator
+
 #if !defined(__cpp_lib_node_extract)
 # if (__cplusplus >= 201703L) && _GLIBCXX_HOSTED
 #  define __glibcxx_node_extract 201606L

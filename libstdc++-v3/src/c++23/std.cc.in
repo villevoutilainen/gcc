@@ -2169,12 +2169,19 @@ export namespace std::pmr
 {
   using std::pmr::memory_resource;
   using std::pmr::operator==;
+#ifdef __glibcxx_frame_allocator
+  using std::pmr::frame_allocator_guard;
+  using std::pmr::get_current_frame_allocator;
+#endif
   using std::pmr::get_default_resource;
   using std::pmr::monotonic_buffer_resource;
   using std::pmr::new_delete_resource;
   using std::pmr::null_memory_resource;
   using std::pmr::polymorphic_allocator;
   using std::pmr::pool_options;
+#ifdef __glibcxx_frame_allocator
+  using std::pmr::set_current_frame_allocator;
+#endif
   using std::pmr::set_default_resource;
 #if _GLIBCXX_HAS_GTHREADS
   using std::pmr::synchronized_pool_resource;

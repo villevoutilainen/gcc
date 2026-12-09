@@ -40,6 +40,7 @@
 
 #define __glibcxx_want_polymorphic_allocator
 #define __glibcxx_want_memory_resource
+#define __glibcxx_want_frame_allocator
 #include <bits/version.h>
 
 #if __cplusplus >= 201703L
@@ -106,6 +107,59 @@ namespace pmr
   [[__gnu__::__returns_nonnull__]]
   memory_resource*
   get_default_resource() noexcept;
+
+#ifdef __glibcxx_frame_allocator
+  // P4506R0 "Coroutine Frame Allocator Customization Without Parameter
+  // Pollution": per-thread coroutine frame allocator slot and RAII guard.
+  // Not in any working draft; an extension.
+
+  /// Get the current thread's coroutine frame allocator pointer
+  [[nodiscard]]
+  memory_resource*
+  get_current_frame_allocator() noexcept;
+
+  /// Set the current thread's coroutine frame allocator pointer
+  void
+  set_current_frame_allocator(memory_resource* __mr) noexcept;
+
+  /// Scoped guard saving and restoring the current frame allocator
+  class [[nodiscard]] frame_allocator_guard
+  {
+    memory_resource* _M_prev;
+    bool _M_active = true;
+
+  public:
+    [[nodiscard]]
+    frame_allocator_guard() noexcept
+    : _M_prev(get_current_frame_allocator())
+    { }
+
+    [[nodiscard]]
+    explicit
+    frame_allocator_guard(memory_resource* __mr) noexcept
+    : _M_prev(get_current_frame_allocator())
+    {
+      if (_M_prev != __mr)
+	set_current_frame_allocator(__mr);
+    }
+
+    void
+    restore() noexcept
+    {
+      if (_M_active)
+	{
+	  _M_active = false;
+	  set_current_frame_allocator(_M_prev);
+	}
+    }
+
+    ~frame_allocator_guard() noexcept
+    { restore(); }
+
+    frame_allocator_guard(const frame_allocator_guard&) = delete;
+    frame_allocator_guard& operator=(const frame_allocator_guard&) = delete;
+  };
+#endif // __glibcxx_frame_allocator
 
   // Pool resource classes
   struct pool_options;

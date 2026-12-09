@@ -154,6 +154,12 @@ namespace pmr
       atomic_mem_res obj = &newdel_res.obj;
     } default_res __attribute__ ((init_priority (100)));
 #endif
+
+#ifdef _GLIBCXX_HAS_GTHREADS
+    __constinit thread_local memory_resource* current_frame_alloc = nullptr;
+#else
+    __constinit memory_resource* current_frame_alloc = nullptr;
+#endif
   } // namespace
 
   memory_resource*
@@ -175,6 +181,14 @@ namespace pmr
   memory_resource*
   get_default_resource() noexcept
   { return default_res.obj.load(std::memory_order_acquire); }
+
+  memory_resource*
+  get_current_frame_allocator() noexcept
+  { return current_frame_alloc; }
+
+  void
+  set_current_frame_allocator(memory_resource* r) noexcept
+  { current_frame_alloc = r; }
 
   // Member functions for std::pmr::monotonic_buffer_resource
 

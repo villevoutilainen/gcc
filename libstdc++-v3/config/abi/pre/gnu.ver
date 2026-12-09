@@ -2641,6 +2641,10 @@ GLIBCXX_3.4.37 {
     _ZNSt7__cxx1112basic_stringI[cw]St11char_traitsI[cw]ESaI[cw]EE*_S_allocate_*;
     _ZNSt7__cxx1112basic_stringI[cw]St11char_traitsI[cw]ESaI[cw]EE*_M_create_*;
 
+    # std::pmr::get_current_frame_allocator / set_current_frame_allocator
+    _ZNSt3pmr27get_current_frame_allocatorEv;
+    _ZNSt3pmr27set_current_frame_allocatorEPNS_15memory_resourceE;
+
 } GLIBCXX_3.4.36;
 
 # Symbols in the support library (libsupc++) have their own tag.

@@ -744,6 +744,19 @@ ftms = {
 };
 
 ftms = {
+  // Unofficial macro for std::pmr::get_current_frame_allocator,
+  // set_current_frame_allocator, and frame_allocator_guard (P4506R0,
+  // not yet in any working draft).
+  name = frame_allocator;
+  values = {
+    v = 202612;
+    cxxmin = 17;
+    hosted = yes;
+    no_stdname = yes;
+  };
+};
+
+ftms = {
   name = node_extract;
   values = {
     v = 201606;
