@@ -48307,7 +48307,7 @@ contract_uniform_hash_expr (md5_ctx *ctx, tree expr, tree fn,
 
 static void
 contract_uniform_hash_assertion (md5_ctx *ctx, tree contract, tree fn,
-				 bool *opted_in)
+				 bool *opted_in, bool force_semantics = false)
 {
   if (!contract || !CONTRACT_P (contract))
     return;
@@ -48342,8 +48342,9 @@ contract_uniform_hash_assertion (md5_ctx *ctx, tree contract, tree fn,
 
 	  /* Non-uniform assertions may legitimately evaluate with different
 	     semantics across TUs in C++26, so only hash semantic properties
-	     when the CCO opted into require_uniform_semantics.  */
-	  if (uniform_sem)
+	     when the CCO opted into require_uniform_semantics (or when
+	     -fcontract-variant-mangling=full asks for a full hash).  */
+	  if (uniform_sem || force_semantics)
 	    {
 	      unsigned sem = contract_evaluation_semantic_value ();
 	      bool ignored = contract_control_is_ignored (eff_ctrl, side, fn,
@@ -48432,7 +48433,8 @@ contract_uniform_note_assert (tree contract, tree fn)
   md5_ctx ctx;
   md5_init_ctx (&ctx);
   bool opted_in = false;
-  contract_uniform_hash_assertion (&ctx, contract, fn, &opted_in);
+  contract_uniform_hash_assertion (&ctx, contract, fn, &opted_in,
+				   flag_contract_variant_mangling == 2);
   unsigned char digest[16];
   md5_finish_ctx (&ctx, digest);
 
@@ -49299,6 +49301,294 @@ contract_uniform_guard_at_eof ()
     }
 }
 
+/* Deterministic comparator for sorting symtab nodes by base assembler name.  */
+
+static int
+contract_variant_node_name_cmp (const void *a, const void *b)
+{
+  symtab_node *na = *(symtab_node *const *) a;
+  symtab_node *nb = *(symtab_node *const *) b;
+  const char *sa = IDENTIFIER_POINTER (DECL_ASSEMBLER_NAME (na->decl));
+  const char *sb = IDENTIFIER_POINTER (DECL_ASSEMBLER_NAME (nb->decl));
+  return strcmp (sa, sb);
+}
+
+static int
+contract_variant_uint_cmp (const void *a, const void *b)
+{
+  unsigned ia = *(const unsigned *) a;
+  unsigned ib = *(const unsigned *) b;
+  return ia < ib ? -1 : (ia > ib ? 1 : 0);
+}
+
+static void
+contract_variant_scc_dfs (unsigned v,
+			  auto_vec<symtab_node *> &dep_nodes,
+			  auto_vec<tree> &local_hex,
+			  auto_vec<vec<unsigned>> &adj,
+			  auto_vec<int> &index_v,
+			  auto_vec<int> &lowlink_v,
+			  auto_vec<bool> &on_stack,
+			  auto_vec<unsigned> &stack,
+			  int &next_index,
+			  auto_vec<tree> &final_hex)
+{
+  static const char digits[] = "0123456789abcdef";
+  index_v[v] = lowlink_v[v] = next_index++;
+  stack.safe_push (v);
+  on_stack[v] = true;
+
+  for (unsigned w : adj[v])
+    {
+      if (index_v[w] < 0)
+	{
+	  contract_variant_scc_dfs (w, dep_nodes, local_hex, adj, index_v,
+				    lowlink_v, on_stack, stack, next_index,
+				    final_hex);
+	  if (lowlink_v[w] < lowlink_v[v])
+	    lowlink_v[v] = lowlink_v[w];
+	}
+      else if (on_stack[w])
+	{
+	  if (index_v[w] < lowlink_v[v])
+	    lowlink_v[v] = index_v[w];
+	}
+    }
+
+  if (lowlink_v[v] == index_v[v])
+    {
+      auto_vec<unsigned> comp;
+      hash_set<unsigned, false, int_hash<unsigned, ~0u, ~0u - 1>> in_comp;
+      unsigned w;
+      do
+	{
+	  w = stack.pop ();
+	  on_stack[w] = false;
+	  comp.safe_push (w);
+	  in_comp.add (w);
+	}
+      while (w != v);
+
+      comp.qsort (contract_variant_uint_cmp);
+
+      auto_vec<unsigned> ext_deps;
+      hash_set<unsigned, false, int_hash<unsigned, ~0u, ~0u - 1>> ext_set;
+      for (unsigned m : comp)
+	for (unsigned dst : adj[m])
+	  if (!in_comp.contains (dst) && !ext_set.add (dst))
+	    ext_deps.safe_push (dst);
+      ext_deps.qsort (contract_variant_uint_cmp);
+
+      md5_ctx scc_ctx;
+      md5_init_ctx (&scc_ctx);
+      contract_uniform_hash_u64 (&scc_ctx, comp.length ());
+      for (unsigned m : comp)
+	{
+	  contract_uniform_hash_str
+	    (&scc_ctx,
+	     IDENTIFIER_POINTER (DECL_ASSEMBLER_NAME (dep_nodes[m]->decl)));
+	  contract_uniform_hash_str
+	    (&scc_ctx, IDENTIFIER_POINTER (local_hex[m]));
+	}
+      contract_uniform_hash_u64 (&scc_ctx, ext_deps.length ());
+      for (unsigned dst : ext_deps)
+	{
+	  contract_uniform_hash_str
+	    (&scc_ctx,
+	     IDENTIFIER_POINTER (DECL_ASSEMBLER_NAME (dep_nodes[dst]->decl)));
+	  contract_uniform_hash_str
+	    (&scc_ctx, IDENTIFIER_POINTER (final_hex[dst]));
+	}
+      unsigned char digest[16];
+      md5_finish_ctx (&scc_ctx, digest);
+      char hex[17];
+      for (int k = 0; k < 8; k++)
+	{
+	  hex[2 * k] = digits[digest[k] >> 4];
+	  hex[2 * k + 1] = digits[digest[k] & 0xf];
+	}
+      hex[16] = '\0';
+      tree scc_id = get_identifier (hex);
+      for (unsigned m : comp)
+	final_hex[m] = scc_id;
+    }
+}
+
+/* For -fcontract-variant-mangling=full, compute a deterministic 16-hex Merkle
+   suffix per dependent symtab_node by combining its options suffix, local
+   contract assertions (CCO types, semantics, and normalized predicate ASTs),
+   external contracted callees, and transitively the hashes of dependent
+   callees/vtables via Tarjan's SCC in bottom-up order.  Members of the same
+   COMDAT group are linked bidirectionally so they share one SCC and suffix.  */
+
+static void
+contract_variant_compute_full_hashes
+  (const auto_vec<symtab_node *> &nodes,
+   hash_set<symtab_node *> &dependent,
+   hash_map<symtab_node *, contract_variant_refs> &refs_map,
+   hash_map<tree, symtab_node *> &node_of,
+   hash_map<tree, auto_vec<symtab_node *>> &groups,
+   const char *tu_hex,
+   const char *default_hex,
+   hash_map<symtab_node *, tree> &full_suffix_out)
+{
+  auto base_opts_hex = [&] (symtab_node *n) -> const char *
+    {
+      tree d = n->decl;
+      if (TREE_CODE (d) == FUNCTION_DECL)
+	{
+	  if (DECL_LANG_SPECIFIC (d) && DECL_THUNK_P (d))
+	    d = THUNK_TARGET (d);
+	  if (const char *m
+		= module_contract_options_of (contract_variant_origin (d)))
+	    return *m ? m : default_hex;
+	}
+      return tu_hex;
+    };
+
+  auto_vec<symtab_node *> dep_nodes;
+  for (symtab_node *n : nodes)
+    if (dependent.contains (n))
+      dep_nodes.safe_push (n);
+  dep_nodes.qsort (contract_variant_node_name_cmp);
+
+  unsigned nv = dep_nodes.length ();
+  if (nv == 0)
+    return;
+
+  hash_map<symtab_node *, unsigned> idx_of;
+  for (unsigned i = 0; i < nv; i++)
+    idx_of.put (dep_nodes[i], i);
+
+  auto_vec<tree> local_hex;
+  local_hex.safe_grow_cleared (nv);
+  auto_vec<vec<unsigned>> adj;
+  adj.safe_grow_cleared (nv);
+
+  static const char digits[] = "0123456789abcdef";
+  auto md5_to_hex_id = [&] (md5_ctx *ctx, int nbytes) -> tree
+    {
+      unsigned char d[16];
+      md5_finish_ctx (ctx, d);
+      char hex[33];
+      for (int i = 0; i < nbytes; i++)
+	{
+	  hex[2 * i] = digits[d[i] >> 4];
+	  hex[2 * i + 1] = digits[d[i] & 0xf];
+	}
+      hex[2 * nbytes] = '\0';
+      return get_identifier (hex);
+    };
+
+  for (unsigned i = 0; i < nv; i++)
+    {
+      symtab_node *n = dep_nodes[i];
+      tree decl = n->decl;
+      md5_ctx ctx;
+      md5_init_ctx (&ctx);
+      contract_uniform_hash_str (&ctx, base_opts_hex (n));
+
+      if (TREE_CODE (decl) == FUNCTION_DECL)
+	{
+	  tree origin = contract_variant_origin (decl);
+	  bool dummy = false;
+	  if (tree specs = get_fn_contract_specifiers (origin))
+	    for (tree c : tree_vec_range (specs))
+	      contract_uniform_hash_assertion (&ctx, c, origin, &dummy,
+					       /*force_semantics=*/true);
+	  tree assert_attr = lookup_attribute ("contract uniform assert",
+					       DECL_ATTRIBUTES (decl));
+	  if (!assert_attr && origin != decl)
+	    assert_attr = lookup_attribute ("contract uniform assert",
+					    DECL_ATTRIBUTES (origin));
+	  if (assert_attr)
+	    for (tree e = TREE_VALUE (assert_attr); e; e = TREE_CHAIN (e))
+	      contract_uniform_hash_str (&ctx,
+					 TREE_STRING_POINTER (TREE_VALUE (e)));
+	}
+
+      auto_vec<tree> ext_callees;
+      hash_set<tree> ext_seen;
+      if (contract_variant_refs *refs = refs_map.get (n))
+	{
+	  auto handle_ref = [&] (tree r)
+	    {
+	      if (!r || r == error_mark_node)
+		return;
+	      if (symtab_node **tn = node_of.get (r))
+		if (unsigned *ti = idx_of.get (*tn))
+		  {
+		    if (*ti != i)
+		      adj[i].safe_push (*ti);
+		    return;
+		  }
+	      if (TREE_CODE (r) == FUNCTION_DECL
+		  && get_fn_contract_specifiers (contract_variant_origin (r))
+		  && !ext_seen.add (r))
+		ext_callees.safe_push (r);
+	    };
+	  for (tree r : refs->symbols)
+	    handle_ref (r);
+	  for (tree r : refs->virtuals)
+	    handle_ref (r);
+	}
+      if (!ext_callees.is_empty ())
+	{
+	  ext_callees.qsort ([] (const void *a, const void *b) -> int {
+	    tree ta = *(const tree *) a;
+	    tree tb = *(const tree *) b;
+	    const char *sa = IDENTIFIER_POINTER (DECL_ASSEMBLER_NAME (ta));
+	    const char *sb = IDENTIFIER_POINTER (DECL_ASSEMBLER_NAME (tb));
+	    return strcmp (sa, sb);
+	  });
+	  bool dummy = false;
+	  for (tree ext : ext_callees)
+	    {
+	      contract_uniform_hash_str
+		(&ctx, IDENTIFIER_POINTER (DECL_ASSEMBLER_NAME (ext)));
+	      tree orig = contract_variant_origin (ext);
+	      for (tree c : tree_vec_range (get_fn_contract_specifiers (orig)))
+		contract_uniform_hash_assertion (&ctx, c, orig, &dummy,
+						 /*force_semantics=*/true);
+	    }
+	}
+
+      if (tree g = n->get_comdat_group_id ())
+	if (auto_vec<symtab_node *> *gm = groups.get (g))
+	  for (symtab_node *m : *gm)
+	    if (unsigned *mi = idx_of.get (m))
+	      if (*mi != i)
+		adj[i].safe_push (*mi);
+
+      local_hex[i] = md5_to_hex_id (&ctx, 16);
+    }
+
+  auto_vec<int> index_v, lowlink_v;
+  index_v.safe_grow (nv);
+  lowlink_v.safe_grow (nv);
+  for (unsigned i = 0; i < nv; i++)
+    index_v[i] = -1;
+  auto_vec<bool> on_stack;
+  on_stack.safe_grow_cleared (nv);
+  auto_vec<unsigned> stack;
+  int next_index = 0;
+
+  auto_vec<tree> final_hex;
+  final_hex.safe_grow_cleared (nv);
+
+  for (unsigned i = 0; i < nv; i++)
+    if (index_v[i] < 0)
+      contract_variant_scc_dfs (i, dep_nodes, local_hex, adj, index_v,
+				lowlink_v, on_stack, stack, next_index,
+				final_hex);
+
+  for (unsigned i = 0; i < nv; i++)
+    {
+      full_suffix_out.put (dep_nodes[i], final_hex[i]);
+      adj[i].release ();
+    }
+}
+
 /* At the end of the translation unit, give the vague-linkage functions
    (and virtual tables) whose code depends on the contract options their
    own symbols; see above.  */
@@ -49319,12 +49609,16 @@ contract_variant_mangle_at_eof ()
      compiled there.  A module records the empty suffix for the default
      options; its definitions get the default options' suffix here.  */
   hash_set<symtab_node *> dependent;
+  hash_map<symtab_node *, tree> full_suffixes;
   char tu_hex[17], default_hex[17];
   module_contract_options_hex (contract_variant_fingerprint, tu_hex);
   module_contract_options_hex (CONTRACT_DEFAULT_OPTIONS_FINGERPRINT,
 			       default_hex);
   auto suffix_of = [&] (symtab_node *n) -> const char *
     {
+      if (flag_contract_variant_mangling == 2)
+	if (tree *fh = full_suffixes.get (n))
+	  return IDENTIFIER_POINTER (*fh);
       tree d = n->decl;
       if (TREE_CODE (d) == FUNCTION_DECL)
 	{
@@ -49347,6 +49641,7 @@ contract_variant_mangle_at_eof ()
   auto_vec<symtab_node *> nodes;
   hash_map<tree, auto_vec<symtab_node *>> referrers;
   hash_map<tree, symtab_node *> node_of;
+  hash_map<symtab_node *, contract_variant_refs> refs_map;
   auto_vec<symtab_node *> work;
   symtab_node *node;
   FOR_EACH_SYMBOL (node)
@@ -49361,7 +49656,7 @@ contract_variant_mangle_at_eof ()
     }
   for (symtab_node *n : nodes)
     {
-      contract_variant_refs refs;
+      contract_variant_refs &refs = refs_map.get_or_insert (n);
       contract_variant_collect_refs (n, &refs);
       bool own = (TREE_CODE (n->decl) == FUNCTION_DECL
 		  && contract_variant_own_p (n->decl));
@@ -49442,6 +49737,11 @@ contract_variant_mangle_at_eof ()
   for (symtab_node *n : nodes)
     if (tree g = n->get_comdat_group_id ())
       groups.get_or_insert (g).safe_push (n);
+
+  if (flag_contract_variant_mangling == 2)
+    contract_variant_compute_full_hashes (nodes, dependent, refs_map, node_of,
+					  groups, tu_hex, default_hex,
+					  full_suffixes);
 
 #if defined (NO_DOT_IN_LABEL)
   const char *prefix = "_contract_";

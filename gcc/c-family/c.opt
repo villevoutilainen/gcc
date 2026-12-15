@@ -2027,9 +2027,25 @@ C++ ObjC++ RejectNegative Joined Var(flag_dump_contract_proofs)
 -fcontract-conveyor-proofs (proven or disproven; nothing is emitted for
 an obligation left unknown, since there is no proof to certify).
 
+Enum
+Name(contract_variant_mangling) Type(int) UnknownError(argument %qs must be %<none%>, %<options%>, or %<full%>)
+
+EnumValue
+Enum(contract_variant_mangling) String(none) Value(0)
+
+EnumValue
+Enum(contract_variant_mangling) String(options) Value(1)
+
+EnumValue
+Enum(contract_variant_mangling) String(full) Value(2)
+
 fcontract-variant-mangling
-C++ ObjC++ Var(flag_contract_variant_mangling) Init(0)
+C++ ObjC++ Alias(fcontract-variant-mangling=, options, none)
 Give the vague-linkage functions whose code depends on non-default contract options symbols of their own.
+
+fcontract-variant-mangling=
+C++ ObjC++ Joined RejectNegative Enum(contract_variant_mangling) Var(flag_contract_variant_mangling) Init(0)
+-fcontract-variant-mangling=[none|options|full]	Give contract-dependent vague-linkage functions distinct symbols (options: TU contract options only; full: also hash per-function CCOs and normalized predicate ASTs transitively).
 
 Enum
 Name(contract_uniform_check) Type(int) UnknownError(argument %qs must be %<none%>, %<contracts%>, or %<full%>)

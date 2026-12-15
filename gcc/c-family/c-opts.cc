@@ -1765,6 +1765,8 @@ contract_variant_fingerprint_finish (void)
     }
   if (flag_contract_symbolic_runtime_checks)
     contract_variant_fingerprint_add ("symbolic-runtime:", "1");
+  if (flag_contract_variant_mangling == 2)
+    contract_variant_fingerprint_add ("variant-mode:", "full");
   /* With -fcontract-variant-mangling, the default options get a suffix
      of their own too (a marker no real fingerprint, made of KEY:VALUE
      lines, can equal): code that depends on the contract options, even
