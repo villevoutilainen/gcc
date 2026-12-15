@@ -281,6 +281,13 @@ namespace contracts
     static constexpr bool
     assumable(assertion_static_info) noexcept { return false; }
 
+    static constexpr evaluation_semantic
+    compute_semantic(assertion_static_info) noexcept
+    { return evaluation_semantic::enforce; }
+
+    static constexpr bool
+    require_uniform_semantics(assertion_static_info) noexcept { return true; }
+
     // Not noexcept: an exception thrown by the predicate or the violation
     // handler propagates to the caller.
     constexpr void

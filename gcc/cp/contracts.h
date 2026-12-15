@@ -1542,6 +1542,7 @@ extern void set_contract_functions		(tree, tree, tree);
 
 extern tree maybe_contract_wrap_call		(tree, tree);
 extern void contract_variant_note_dependent	(tree);
+extern void contract_uniform_guard_at_eof	();
 extern void contract_variant_mangle_at_eof	();
 extern bool emit_contract_wrapper_func		(bool);
 extern void maybe_emit_violation_handler_wrappers (void);

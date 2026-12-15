@@ -6366,6 +6366,11 @@ c_parse_final_cleanups (void)
      cannot be safely analyzed any earlier than this exact point.  */
   profiles_eager_check_drain_at_eof ();
 
+  /* Emit hash-keyed COMDAT guard symbols for vague-linkage functions whose
+     contracts require uniform semantics across translation units.  Run before
+     variant mangling so guards bind to the function's base symbol name.  */
+  contract_uniform_guard_at_eof ();
+
   /* Give the vague-linkage functions whose code depends on this
      translation unit's (non-default) contract options their own
      symbols.  Last: every definition is here now.  */

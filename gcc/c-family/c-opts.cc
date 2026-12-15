@@ -1771,6 +1771,9 @@ contract_variant_fingerprint_finish (void)
      with the default ones, must not be mixed with code that has no
      contracts at all -- a translation unit with the standard library's
      contract-based hardening, say, and one without it.  */
+  if (flag_contract_uniform_check && flag_contract_variant_mangling)
+    error ("%<-fcontract-uniform-check%> and %<-fcontract-variant-mangling%> "
+	   "cannot be used together");
   if (flag_contract_variant_mangling)
     contract_variant_fingerprint
       = contract_options_fingerprint ? contract_options_fingerprint

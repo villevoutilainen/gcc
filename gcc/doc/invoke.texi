@@ -231,6 +231,7 @@ in the following sections.
 -fcontracts-client-check=@r{[}none@r{|}pre@r{|}all@r{]}
 -fcontracts-definition-check=@r{[}on@r{|}off@r{]}
 -fcontracts-implicit-include  -fcontract-variant-mangling
+-fcontract-uniform-check
 -fcoroutines  -fdiagnostics-all-candidates
 -fno-elide-constructors
 -fno-enforce-eh-specs
@@ -3521,6 +3522,21 @@ explicit instantiation definition also keeps the ordinary symbol, as an
 alias.  A module records the contract options it was compiled with, and
 an importer names the variants among the module's definitions by those.
 A precompiled header built with other contract options is not used.
+
+@opindex fcontract-uniform-check
+@opindex fno-contract-uniform-check
+@item -fcontract-uniform-check
+Emit a strong guard symbol inside a hash-keyed COMDAT group for every
+vague-linkage function that carries a contract assertion.  The COMDAT
+group key hashes each assertion's effective semantics, control-object
+type, and normalized predicate AST (independent of parameter names and
+source formatting).  Translation units that agree on those contracts
+share the COMDAT group and link cleanly; translation units that
+disagree retain distinct COMDAT groups and fail at link time with a
+duplicate-definition error.  Cannot be combined with
+@option{-fcontract-variant-mangling}.  Individual contract control
+objects can also opt into this check without the flag by defining
+@code{static constexpr bool require_uniform_semantics(assertion_static_info)}.
 
 @opindex fcontract-conveyor-proofs
 @opindex fno-contract-conveyor-proofs

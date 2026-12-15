@@ -2031,6 +2031,10 @@ fcontract-variant-mangling
 C++ ObjC++ Var(flag_contract_variant_mangling) Init(0)
 Give the vague-linkage functions whose code depends on non-default contract options symbols of their own.
 
+fcontract-uniform-check
+C++ ObjC++ Var(flag_contract_uniform_check) Init(0)
+Emit a hash-keyed COMDAT guard for every contract-bearing vague-linkage function so differing contract semantics or predicates fail at link time.
+
 fcontracts-implicit-include
 C++ ObjC++ Var(flag_contracts_implicit_include) Init(0)
 -fcontracts-implicit-include	Implicitly #include <contracts> before the

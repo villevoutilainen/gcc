@@ -612,6 +612,14 @@ namespace contracts
   // nothing new and are unaffected.
   //
   // A control type may also optionally declare
+  //   static constexpr bool require_uniform_semantics(assertion_static_info)
+  //   { return true; }
+  // to emit a strong guard symbol in a hash-keyed COMDAT group for any
+  // vague-linkage function carrying that assertion, turning cross-TU
+  // semantic, control-object, or predicate mismatches into a link error.
+  // Defaults to false when absent.
+  //
+  // A control type may also optionally declare
   //   static constexpr bool is_side_effect_free(assertion_static_info)
   //   { return true; }
   // (D4324) to require that the predicate be free of side effects -- the

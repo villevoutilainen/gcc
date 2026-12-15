@@ -11077,6 +11077,16 @@ contract_control_inherited (tree ctrl, contract_check_side side, tree owner_fn,
   return contract_control_bool_member (ctrl, "inherited", side, owner_fn, quiet) == 1;
 }
 
+static bool
+contract_control_requires_uniform_semantics (tree ctrl,
+					     contract_check_side side,
+					     tree owner_fn,
+					     bool quiet = false)
+{
+  return contract_control_bool_member (ctrl, "require_uniform_semantics",
+				       side, owner_fn, quiet) == 1;
+}
+
 /* If the control type CTRL provides the D4324 dispatch operator
    operator()(const assertion_context&), return its FUNCTION_DECL,
    otherwise NULL_TREE.  assertion_context bundles the comment, source
@@ -48008,6 +48018,435 @@ contract_condition_unsubstituted_p (tree cond)
     }, NULL) != NULL_TREE;
 }
 
+static void
+contract_uniform_hash_bytes (md5_ctx *ctx, const void *buf, size_t len)
+{
+  md5_process_bytes (buf, len, ctx);
+}
+
+static void
+contract_uniform_hash_u64 (md5_ctx *ctx, uint64_t v)
+{
+  unsigned char b[8];
+  for (int i = 0; i < 8; i++)
+    b[i] = (unsigned char) (v >> (8 * i));
+  md5_process_bytes (b, sizeof (b), ctx);
+}
+
+static void
+contract_uniform_hash_str (md5_ctx *ctx, const char *s)
+{
+  if (!s)
+    {
+      contract_uniform_hash_u64 (ctx, 0);
+      return;
+    }
+  size_t len = strlen (s);
+  contract_uniform_hash_u64 (ctx, (uint64_t) len + 1);
+  md5_process_bytes (s, len, ctx);
+}
+
+static void
+contract_uniform_hash_type (md5_ctx *ctx, tree type)
+{
+  if (!type || type == error_mark_node || !TYPE_P (type))
+    {
+      contract_uniform_hash_u64 (ctx, 0);
+      return;
+    }
+  const char *m = mangle_type_string (type);
+  contract_uniform_hash_str (ctx, m);
+}
+
+static int
+contract_uniform_parm_index (tree parm, tree fn)
+{
+  if (!fn || TREE_CODE (fn) != FUNCTION_DECL)
+    return -1;
+  int idx = 0;
+  for (tree a = DECL_ARGUMENTS (fn); a; a = DECL_CHAIN (a), idx++)
+    if (a == parm)
+      return idx;
+  if (DECL_LANG_SPECIFIC (fn) && DECL_CLONED_FUNCTION_P (fn))
+    {
+      tree orig = DECL_CLONED_FUNCTION (fn);
+      idx = 0;
+      for (tree a = DECL_ARGUMENTS (orig); a; a = DECL_CHAIN (a), idx++)
+	if (a == parm)
+	  return idx;
+    }
+  return -1;
+}
+
+/* Hash EXPR's normalized AST into CTX: parameter names and postcondition
+   result names are normalized to positional indices / a fixed marker per
+   [dcl.contract.func]/5.1, and source locations are ignored.  */
+
+static void
+contract_uniform_hash_expr (md5_ctx *ctx, tree expr, tree fn,
+			    tree res_decl, int depth)
+{
+  if (depth > 64)
+    return;
+  while (expr && (location_wrapper_p (expr) || contract_const_wrapper_p (expr)))
+    expr = TREE_OPERAND (expr, 0);
+  if (!expr || expr == error_mark_node)
+    {
+      contract_uniform_hash_bytes (ctx, "N", 1);
+      return;
+    }
+
+  enum tree_code code = TREE_CODE (expr);
+  contract_uniform_hash_u64 (ctx, (uint64_t) code);
+
+  if (code == RESULT_DECL
+      || (res_decl && res_decl != error_mark_node
+	  && (expr == res_decl
+	      || (DECL_P (expr) && TREE_CODE (res_decl) == IDENTIFIER_NODE
+		  && DECL_NAME (expr) == res_decl))))
+    {
+      contract_uniform_hash_bytes (ctx, "R", 1);
+      contract_uniform_hash_type (ctx, TREE_TYPE (expr));
+      return;
+    }
+
+  if (code == PARM_DECL)
+    {
+      if (is_this_parameter (expr))
+	{
+	  contract_uniform_hash_bytes (ctx, "THIS", 4);
+	  contract_uniform_hash_type (ctx, TREE_TYPE (expr));
+	  return;
+	}
+      int idx = contract_uniform_parm_index (expr, fn);
+      if (idx >= 0)
+	{
+	  contract_uniform_hash_bytes (ctx, "P", 1);
+	  contract_uniform_hash_u64 (ctx, (uint64_t) idx);
+	  contract_uniform_hash_type (ctx, TREE_TYPE (expr));
+	  return;
+	}
+      contract_uniform_hash_bytes (ctx, "p", 1);
+      contract_uniform_hash_str (ctx, DECL_NAME (expr)
+				 ? IDENTIFIER_POINTER (DECL_NAME (expr)) : NULL);
+      contract_uniform_hash_type (ctx, TREE_TYPE (expr));
+      return;
+    }
+
+  if (code == FIELD_DECL)
+    {
+      contract_uniform_hash_bytes (ctx, "F", 1);
+      contract_uniform_hash_str (ctx, DECL_NAME (expr)
+				 ? IDENTIFIER_POINTER (DECL_NAME (expr)) : NULL);
+      contract_uniform_hash_type (ctx, DECL_CONTEXT (expr));
+      contract_uniform_hash_type (ctx, TREE_TYPE (expr));
+      return;
+    }
+
+  if (code == FUNCTION_DECL
+      || (VAR_P (expr) && (TREE_STATIC (expr) || DECL_EXTERNAL (expr))))
+    {
+      contract_uniform_hash_bytes (ctx, "D", 1);
+      tree id = (DECL_ASSEMBLER_NAME_SET_P (expr)
+		 ? DECL_ASSEMBLER_NAME (expr) : DECL_NAME (expr));
+      contract_uniform_hash_str (ctx, id ? IDENTIFIER_POINTER (id) : NULL);
+      contract_uniform_hash_type (ctx, TREE_TYPE (expr));
+      return;
+    }
+
+  if (code == CONST_DECL)
+    {
+      contract_uniform_hash_bytes (ctx, "E", 1);
+      contract_uniform_hash_str (ctx, DECL_NAME (expr)
+				 ? IDENTIFIER_POINTER (DECL_NAME (expr)) : NULL);
+      contract_uniform_hash_expr (ctx, DECL_INITIAL (expr), fn, res_decl,
+				  depth + 1);
+      return;
+    }
+
+  if (DECL_P (expr))
+    {
+      contract_uniform_hash_bytes (ctx, "L", 1);
+      contract_uniform_hash_str (ctx, DECL_NAME (expr)
+				 ? IDENTIFIER_POINTER (DECL_NAME (expr)) : NULL);
+      contract_uniform_hash_type (ctx, TREE_TYPE (expr));
+      return;
+    }
+
+  if (code == INTEGER_CST)
+    {
+      contract_uniform_hash_bytes (ctx, "I", 1);
+      contract_uniform_hash_type (ctx, TREE_TYPE (expr));
+      unsigned n = TREE_INT_CST_EXT_NUNITS (expr);
+      contract_uniform_hash_u64 (ctx, n);
+      for (unsigned i = 0; i < n; i++)
+	contract_uniform_hash_u64 (ctx, (uint64_t) TREE_INT_CST_ELT (expr, i));
+      return;
+    }
+
+  if (code == REAL_CST)
+    {
+      contract_uniform_hash_bytes (ctx, "X", 1);
+      contract_uniform_hash_type (ctx, TREE_TYPE (expr));
+      contract_uniform_hash_u64 (ctx, (uint64_t) real_hash (TREE_REAL_CST_PTR (expr)));
+      return;
+    }
+
+  if (code == STRING_CST)
+    {
+      contract_uniform_hash_bytes (ctx, "S", 1);
+      contract_uniform_hash_u64 (ctx, (uint64_t) TREE_STRING_LENGTH (expr));
+      contract_uniform_hash_bytes (ctx, TREE_STRING_POINTER (expr),
+				   TREE_STRING_LENGTH (expr));
+      return;
+    }
+
+  if (TYPE_P (expr))
+    {
+      contract_uniform_hash_bytes (ctx, "T", 1);
+      contract_uniform_hash_type (ctx, expr);
+      return;
+    }
+
+  if (code == TREE_LIST)
+    {
+      for (tree t = expr; t; t = TREE_CHAIN (t))
+	{
+	  contract_uniform_hash_expr (ctx, TREE_PURPOSE (t), fn, res_decl,
+				      depth + 1);
+	  contract_uniform_hash_expr (ctx, TREE_VALUE (t), fn, res_decl,
+				      depth + 1);
+	}
+      return;
+    }
+
+  if (code == TREE_VEC)
+    {
+      int n = TREE_VEC_LENGTH (expr);
+      contract_uniform_hash_u64 (ctx, (uint64_t) n);
+      for (int i = 0; i < n; i++)
+	contract_uniform_hash_expr (ctx, TREE_VEC_ELT (expr, i), fn, res_decl,
+				    depth + 1);
+      return;
+    }
+
+  if (code == CONSTRUCTOR)
+    {
+      contract_uniform_hash_type (ctx, TREE_TYPE (expr));
+      unsigned HOST_WIDE_INT ix;
+      tree index, val;
+      FOR_EACH_CONSTRUCTOR_ELT (CONSTRUCTOR_ELTS (expr), ix, index, val)
+	{
+	  contract_uniform_hash_expr (ctx, index, fn, res_decl, depth + 1);
+	  contract_uniform_hash_expr (ctx, val, fn, res_decl, depth + 1);
+	}
+      return;
+    }
+
+  if (code == STATEMENT_LIST)
+    {
+      for (tree_stmt_iterator i = tsi_start (expr); !tsi_end_p (i); tsi_next (&i))
+	contract_uniform_hash_expr (ctx, tsi_stmt (i), fn, res_decl, depth + 1);
+      return;
+    }
+
+  if (code == CALL_EXPR)
+    {
+      contract_uniform_hash_expr (ctx, CALL_EXPR_FN (expr), fn, res_decl,
+				  depth + 1);
+      int nargs = call_expr_nargs (expr);
+      contract_uniform_hash_u64 (ctx, (uint64_t) nargs);
+      for (int i = 0; i < nargs; i++)
+	contract_uniform_hash_expr (ctx, CALL_EXPR_ARG (expr, i), fn, res_decl,
+				    depth + 1);
+      return;
+    }
+
+  if (code == AGGR_INIT_EXPR)
+    {
+      contract_uniform_hash_expr (ctx, AGGR_INIT_EXPR_FN (expr), fn, res_decl,
+				  depth + 1);
+      int nargs = aggr_init_expr_nargs (expr);
+      contract_uniform_hash_u64 (ctx, (uint64_t) nargs);
+      for (int i = 0; i < nargs; i++)
+	contract_uniform_hash_expr (ctx, AGGR_INIT_EXPR_ARG (expr, i), fn,
+				    res_decl, depth + 1);
+      return;
+    }
+
+  if (code == TARGET_EXPR)
+    {
+      contract_uniform_hash_expr (ctx, TARGET_EXPR_INITIAL (expr), fn,
+				  res_decl, depth + 1);
+      return;
+    }
+
+  if (code == BIND_EXPR)
+    {
+      contract_uniform_hash_expr (ctx, BIND_EXPR_BODY (expr), fn, res_decl,
+				  depth + 1);
+      return;
+    }
+
+  if (IS_EXPR_CODE_CLASS (TREE_CODE_CLASS (code)))
+    {
+      if (CONVERT_EXPR_P (expr) || code == VIEW_CONVERT_EXPR
+	  || code == STATIC_CAST_EXPR)
+	contract_uniform_hash_type (ctx, TREE_TYPE (expr));
+      int nops = TREE_OPERAND_LENGTH (expr);
+      contract_uniform_hash_u64 (ctx, (uint64_t) nops);
+      for (int i = 0; i < nops; i++)
+	contract_uniform_hash_expr (ctx, TREE_OPERAND (expr, i), fn, res_decl,
+				    depth + 1);
+    }
+}
+
+/* Hash one assertion's effective semantics, CCO type, and normalized
+   predicate AST into CTX, setting *OPTED_IN if any resolved CCO's
+   require_uniform_semantics query returns true.  */
+
+static void
+contract_uniform_hash_assertion (md5_ctx *ctx, tree contract, tree fn,
+				 bool *opted_in)
+{
+  if (!contract || !CONTRACT_P (contract))
+    return;
+
+  unsigned kind = get_contract_assertion_kind (contract);
+  contract_uniform_hash_u64 (ctx, kind);
+
+  bool is_assert = (TREE_CODE (contract) == ASSERTION_STMT);
+  contract_check_side sides[2] = { ccs_definition, ccs_wrapper };
+  int nsides = is_assert ? 1 : 2;
+  tree ctrl = CONTRACT_CONTROL_OBJECT (contract);
+
+  for (int si = 0; si < nsides; si++)
+    {
+      contract_check_side side = sides[si];
+      contract_config_scope ccs (contract, fn, 0, side);
+      tree eff_ctrl = (side == ccs_wrapper
+		       ? contract_caller_check_control (contract, fn, false)
+		       : ctrl);
+      contract_uniform_hash_u64 (ctx, (uint64_t) side);
+
+      if (eff_ctrl && !error_operand_p (eff_ctrl))
+	{
+	  if (contract_control_requires_uniform_semantics (eff_ctrl, side, fn,
+							   /*quiet=*/true))
+	    *opted_in = true;
+
+	  tree ctype = contract_control_naming_type (eff_ctrl);
+	  contract_uniform_hash_type (ctx, ctype);
+
+	  unsigned sem = contract_evaluation_semantic_value ();
+	  bool ignored = contract_control_is_ignored (eff_ctrl, side, fn,
+						      /*quiet=*/true);
+	  uint64_t bits = 0;
+	  if (ignored) bits |= (1u << 0);
+	  if (contract_control_constifies (eff_ctrl, side, fn, true))
+	    bits |= (1u << 1);
+	  if (contract_control_assumable (eff_ctrl, side, fn, true))
+	    bits |= (1u << 2);
+	  if (contract_control_omits_comment (eff_ctrl, side, fn, true))
+	    bits |= (1u << 3);
+	  if (contract_control_omits_source_location (eff_ctrl, side, fn, true))
+	    bits |= (1u << 4);
+	  if (contract_control_forces_client_side (eff_ctrl, side, fn, true))
+	    bits |= (1u << 5);
+	  if (contract_control_forces_definition_side (eff_ctrl, side, fn, true))
+	    bits |= (1u << 6);
+	  if (contract_control_is_conveyor (eff_ctrl, side, fn, true))
+	    bits |= (1u << 7);
+	  if (contract_control_is_symbolic (eff_ctrl, side, fn, true))
+	    bits |= (1u << 8);
+	  if (contract_control_inherited (eff_ctrl, side, fn, true))
+	    bits |= (1u << 9);
+	  if (!is_assert && contract_runs_on_side (contract, side, fn))
+	    bits |= (1u << 10);
+
+	  contract_uniform_hash_u64 (ctx, sem);
+	  contract_uniform_hash_u64 (ctx, bits);
+
+	  /* Group-configured CCOs without compute_semantic read the TU's
+	     -fcontracts-group-evaluation-semantic= rules table.  */
+	  if (ctype && CLASS_TYPE_P (ctype) && COMPLETE_TYPE_P (ctype)
+	      && !contract_control_query_member (ctype, "compute_semantic")
+	      && contract_control_query_member (ctype, "groups")
+	      && !contract_group_semantic_table.is_empty ())
+	    {
+	      unsigned ix;
+	      contract_group_semantic_entry *entry;
+	      FOR_EACH_VEC_ELT (contract_group_semantic_table, ix, entry)
+		{
+		  contract_uniform_hash_str (ctx, entry->name);
+		  contract_uniform_hash_u64 (ctx, entry->semantic);
+		}
+	    }
+	}
+      else
+	{
+	  contract_uniform_hash_str (ctx, "<bare>");
+	  contract_uniform_hash_u64 (ctx, contract_evaluation_semantic_value ());
+	  contract_uniform_hash_u64 (ctx,
+				     (!is_assert
+				      && contract_runs_on_side (contract, side,
+								fn)) ? 1 : 0);
+	}
+    }
+
+  tree cond_fn = fn;
+  tree cond_contract = contract;
+  tree basefn, base_c;
+  if (!is_assert && contract_inherited_pending_p (contract, &basefn, &base_c))
+    {
+      cond_fn = basefn;
+      cond_contract = base_c;
+    }
+  tree res_decl = (POSTCONDITION_P (cond_contract)
+		   ? POSTCONDITION_IDENTIFIER (cond_contract) : NULL_TREE);
+  contract_uniform_hash_expr (ctx, CONTRACT_CONDITION (cond_contract),
+			      cond_fn, res_decl, 0);
+}
+
+/* Record an ASSERTION_STMT's uniform-check digest on FN's DECL_ATTRIBUTES
+   before cp_genericize lowers or discards it (so ignored assertions, PCH,
+   and C++20 modules all preserve the digest).  */
+
+static void
+contract_uniform_note_assert (tree contract, tree fn)
+{
+  if (!flag_contracts || !fn || TREE_CODE (fn) != FUNCTION_DECL
+      || TREE_CODE (contract) != ASSERTION_STMT || seen_error ()
+      || processing_template_decl)
+    return;
+
+  md5_ctx ctx;
+  md5_init_ctx (&ctx);
+  bool opted_in = false;
+  contract_uniform_hash_assertion (&ctx, contract, fn, &opted_in);
+  unsigned char digest[16];
+  md5_finish_ctx (&ctx, digest);
+
+  static const char digits[] = "0123456789abcdef";
+  char hex[33];
+  for (int i = 0; i < 16; i++)
+    {
+      hex[2 * i] = digits[digest[i] >> 4];
+      hex[2 * i + 1] = digits[digest[i] & 0xf];
+    }
+  hex[32] = '\0';
+
+  tree entry = tree_cons (opted_in ? integer_one_node : integer_zero_node,
+			  build_string (33, hex), NULL_TREE);
+  tree attr = lookup_attribute ("contract uniform assert", DECL_ATTRIBUTES (fn));
+  if (attr)
+    TREE_VALUE (attr) = chainon (TREE_VALUE (attr), entry);
+  else
+    DECL_ATTRIBUTES (fn)
+      = tree_cons (get_identifier ("contract uniform assert"),
+		   entry, DECL_ATTRIBUTES (fn));
+}
+
 tree
 build_contract_check (tree contract)
 {
@@ -48045,6 +48484,9 @@ build_contract_check (tree contract)
   tree ctrl = CONTRACT_CONTROL_OBJECT (contract);
   contract_check_side side
     = contract_side_of (contract, current_function_decl);
+
+  if (TREE_CODE (contract) == ASSERTION_STMT)
+    contract_uniform_note_assert (contract, current_function_decl);
 
   /* D4324 step 1: a named control object decides, at compile time, whether
      this assertion is ignored for the TU's evaluation_semantic.  An ignored
@@ -48635,6 +49077,122 @@ contract_variant_collect_refs (symtab_node *node, contract_variant_refs *refs)
       ipa_ref *ref;
       for (unsigned i = 0; cnode->iterate_reference (i, ref); i++)
 	refs->symbols.safe_push (ref->referred->decl);
+    }
+}
+
+/* Emit a strong guard VAR_DECL inside a hash-keyed COMDAT group for each
+   vague-linkage function defined here that carries contracts opting into
+   uniform semantics (via require_uniform_semantics or -fcontract-uniform-check).
+   TUs with identical hashes deduplicate the COMDAT group; TUs with differing
+   hashes retain both groups and fail at link time with a duplicate-symbol
+   error on the strong guard.  */
+
+void
+contract_uniform_guard_at_eof ()
+{
+  if (!flag_contracts || seen_error () || flag_syntax_only)
+    return;
+  if (flag_contract_uniform_check && flag_contract_variant_mangling)
+    return;
+
+#if defined (NO_DOT_IN_LABEL)
+  const char *guard_suffix = "_contract_guard";
+  const char *group_sep = "_";
+#else
+  const char *guard_suffix = ".__contract_guard";
+  const char *group_sep = ".";
+#endif
+
+  hash_set<tree> emitted_guards;
+  cgraph_node *node;
+  FOR_EACH_DEFINED_FUNCTION (node)
+    {
+      if (node->alias)
+	continue;
+      tree decl = node->decl;
+      if (!contract_variant_vague_p (decl))
+	continue;
+      if (DECL_LANG_SPECIFIC (decl) && DECL_CONTRACT_WRAPPER (decl))
+	continue;
+
+      tree origin = contract_variant_origin (decl);
+      /* Skip inline functions that were never ODR-used in this TU, while
+	 keeping any ODR-used inline function even if IPA will later inline
+	 every call to it.  */
+      if (DECL_DECLARED_INLINE_P (decl)
+	  && !TREE_USED (decl) && !TREE_USED (origin)
+	  && !node->force_output && !node->callers && !node->has_aliases_p ())
+	continue;
+
+      tree specs = get_fn_contract_specifiers (origin);
+      tree assert_attr = lookup_attribute ("contract uniform assert",
+					   DECL_ATTRIBUTES (decl));
+      if (!assert_attr && origin != decl)
+	assert_attr = lookup_attribute ("contract uniform assert",
+					DECL_ATTRIBUTES (origin));
+      if (!specs && !assert_attr)
+	continue;
+
+      md5_ctx ctx;
+      md5_init_ctx (&ctx);
+      bool opted_in = flag_contract_uniform_check;
+
+      if (specs)
+	for (tree c : tree_vec_range (specs))
+	  contract_uniform_hash_assertion (&ctx, c, origin, &opted_in);
+
+      if (assert_attr)
+	for (tree e = TREE_VALUE (assert_attr); e; e = TREE_CHAIN (e))
+	  {
+	    if (!integer_zerop (TREE_PURPOSE (e)))
+	      opted_in = true;
+	    contract_uniform_hash_str (&ctx,
+				       TREE_STRING_POINTER (TREE_VALUE (e)));
+	  }
+
+      if (!opted_in)
+	continue;
+
+      unsigned char digest[16];
+      md5_finish_ctx (&ctx, digest);
+      static const char digits[] = "0123456789abcdef";
+      char hex[17];
+      for (int i = 0; i < 8; i++)
+	{
+	  hex[2 * i] = digits[digest[i] >> 4];
+	  hex[2 * i + 1] = digits[digest[i] & 0xf];
+	}
+      hex[16] = '\0';
+
+      const char *base = IDENTIFIER_POINTER (DECL_ASSEMBLER_NAME (decl));
+      const char *guard_name = ACONCAT ((base, guard_suffix, NULL));
+      tree guard_id = get_identifier (guard_name);
+      if (emitted_guards.add (guard_id))
+	continue;
+
+      const char *group_name = ACONCAT ((guard_name, group_sep, hex, NULL));
+      tree group_id = get_identifier (group_name);
+
+      tree guard_type = build_qualified_type (unsigned_char_type_node,
+					      TYPE_QUAL_CONST);
+      tree guard = build_decl (DECL_SOURCE_LOCATION (decl), VAR_DECL,
+			       guard_id, guard_type);
+      SET_DECL_ASSEMBLER_NAME (guard, guard_id);
+      TREE_PUBLIC (guard) = 1;
+      TREE_STATIC (guard) = 1;
+      TREE_READONLY (guard) = 1;
+      TREE_USED (guard) = 1;
+      DECL_ARTIFICIAL (guard) = 1;
+      DECL_IGNORED_P (guard) = 1;
+      DECL_WEAK (guard) = 0;
+      DECL_COMDAT (guard) = 1;
+      DECL_INITIAL (guard) = build_int_cst (unsigned_char_type_node, 0);
+
+      varpool_node *vnode = varpool_node::get_create (guard);
+      vnode->set_comdat_group (group_id);
+      vnode->force_output = 1;
+      vnode->used_from_other_partition = 1;
+      varpool_node::finalize_decl (guard);
     }
 }
 
