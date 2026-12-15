@@ -49104,6 +49104,7 @@ contract_uniform_guard_at_eof ()
 #endif
 
   hash_set<tree> emitted_guards;
+  auto_vec<std::pair<tree, uint64_t>> emitted_checks;
   cgraph_node *node;
   FOR_EACH_DEFINED_FUNCTION (node)
     {
@@ -49157,10 +49158,12 @@ contract_uniform_guard_at_eof ()
       md5_finish_ctx (&ctx, digest);
       static const char digits[] = "0123456789abcdef";
       char hex[17];
+      uint64_t hash64 = 0;
       for (int i = 0; i < 8; i++)
 	{
 	  hex[2 * i] = digits[digest[i] >> 4];
 	  hex[2 * i + 1] = digits[digest[i] & 0xf];
+	  hash64 = (hash64 << 8) | (uint64_t) digest[i];
 	}
       hex[16] = '\0';
 
@@ -49173,8 +49176,9 @@ contract_uniform_guard_at_eof ()
       const char *group_name = ACONCAT ((guard_name, group_sep, hex, NULL));
       tree group_id = get_identifier (group_name);
 
-      tree guard_type = build_qualified_type (unsigned_char_type_node,
-					      TYPE_QUAL_CONST);
+      tree u64_type = uint64_type_node ? uint64_type_node
+				       : long_long_unsigned_type_node;
+      tree guard_type = build_qualified_type (u64_type, TYPE_QUAL_CONST);
       tree guard = build_decl (DECL_SOURCE_LOCATION (decl), VAR_DECL,
 			       guard_id, guard_type);
       SET_DECL_ASSEMBLER_NAME (guard, guard_id);
@@ -49184,15 +49188,45 @@ contract_uniform_guard_at_eof ()
       TREE_USED (guard) = 1;
       DECL_ARTIFICIAL (guard) = 1;
       DECL_IGNORED_P (guard) = 1;
+      DECL_VISIBILITY (guard) = VISIBILITY_DEFAULT;
+      DECL_VISIBILITY_SPECIFIED (guard) = 1;
       DECL_WEAK (guard) = 0;
       DECL_COMDAT (guard) = 1;
-      DECL_INITIAL (guard) = build_int_cst (unsigned_char_type_node, 0);
+      DECL_INITIAL (guard) = build_int_cst (u64_type, hash64);
 
       varpool_node *vnode = varpool_node::get_create (guard);
       vnode->set_comdat_group (group_id);
       vnode->force_output = 1;
       vnode->used_from_other_partition = 1;
       varpool_node::finalize_decl (guard);
+      emitted_checks.safe_push ({guard, hash64});
+    }
+
+  /* Emit a load-time (.init_array) check reading each guard through a
+     volatile pointer so ELF dynamic symbol interposition across shared
+     libraries (DT_NEEDED / dlopen) detects mismatched hashes at load time.  */
+  if (!emitted_checks.is_empty ())
+    {
+      tree body = alloc_stmt_list ();
+      tree u64_type = uint64_type_node ? uint64_type_node
+				       : long_long_unsigned_type_node;
+      tree cv_u64 = build_qualified_type (u64_type,
+					  TYPE_QUAL_CONST | TYPE_QUAL_VOLATILE);
+      tree cv_ptr = build_pointer_type (cv_u64);
+      tree trap_fn = builtin_decl_explicit (BUILT_IN_TRAP);
+      for (const auto &entry : emitted_checks)
+	{
+	  tree addr = build1 (ADDR_EXPR, cv_ptr, entry.first);
+	  tree load = build1 (INDIRECT_REF, cv_u64, addr);
+	  TREE_THIS_VOLATILE (load) = 1;
+	  tree val = fold_convert (u64_type, load);
+	  tree expected = build_int_cst (u64_type, entry.second);
+	  tree cmp = build2 (NE_EXPR, boolean_type_node, val, expected);
+	  tree trap = build_call_expr (trap_fn, 0);
+	  tree cond = build3 (COND_EXPR, void_type_node, cmp, trap, void_node);
+	  append_to_statement_list (cond, &body);
+	}
+      cgraph_build_static_cdtor ('I', body, DEFAULT_INIT_PRIORITY);
     }
 }
 
