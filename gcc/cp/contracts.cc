@@ -48331,66 +48331,75 @@ contract_uniform_hash_assertion (md5_ctx *ctx, tree contract, tree fn,
 
       if (eff_ctrl && !error_operand_p (eff_ctrl))
 	{
-	  if (contract_control_requires_uniform_semantics (eff_ctrl, side, fn,
-							   /*quiet=*/true))
+	  bool uniform_sem
+	    = contract_control_requires_uniform_semantics (eff_ctrl, side, fn,
+							   /*quiet=*/true);
+	  if (uniform_sem)
 	    *opted_in = true;
 
 	  tree ctype = contract_control_naming_type (eff_ctrl);
 	  contract_uniform_hash_type (ctx, ctype);
 
-	  unsigned sem = contract_evaluation_semantic_value ();
-	  bool ignored = contract_control_is_ignored (eff_ctrl, side, fn,
-						      /*quiet=*/true);
-	  uint64_t bits = 0;
-	  if (ignored) bits |= (1u << 0);
-	  if (contract_control_constifies (eff_ctrl, side, fn, true))
-	    bits |= (1u << 1);
-	  if (contract_control_assumable (eff_ctrl, side, fn, true))
-	    bits |= (1u << 2);
-	  if (contract_control_omits_comment (eff_ctrl, side, fn, true))
-	    bits |= (1u << 3);
-	  if (contract_control_omits_source_location (eff_ctrl, side, fn, true))
-	    bits |= (1u << 4);
-	  if (contract_control_forces_client_side (eff_ctrl, side, fn, true))
-	    bits |= (1u << 5);
-	  if (contract_control_forces_definition_side (eff_ctrl, side, fn, true))
-	    bits |= (1u << 6);
-	  if (contract_control_is_conveyor (eff_ctrl, side, fn, true))
-	    bits |= (1u << 7);
-	  if (contract_control_is_symbolic (eff_ctrl, side, fn, true))
-	    bits |= (1u << 8);
-	  if (contract_control_inherited (eff_ctrl, side, fn, true))
-	    bits |= (1u << 9);
-	  if (!is_assert && contract_runs_on_side (contract, side, fn))
-	    bits |= (1u << 10);
-
-	  contract_uniform_hash_u64 (ctx, sem);
-	  contract_uniform_hash_u64 (ctx, bits);
-
-	  /* Group-configured CCOs without compute_semantic read the TU's
-	     -fcontracts-group-evaluation-semantic= rules table.  */
-	  if (ctype && CLASS_TYPE_P (ctype) && COMPLETE_TYPE_P (ctype)
-	      && !contract_control_query_member (ctype, "compute_semantic")
-	      && contract_control_query_member (ctype, "groups")
-	      && !contract_group_semantic_table.is_empty ())
+	  /* Non-uniform assertions may legitimately evaluate with different
+	     semantics across TUs in C++26, so only hash semantic properties
+	     when the CCO opted into require_uniform_semantics.  */
+	  if (uniform_sem)
 	    {
-	      unsigned ix;
-	      contract_group_semantic_entry *entry;
-	      FOR_EACH_VEC_ELT (contract_group_semantic_table, ix, entry)
+	      unsigned sem = contract_evaluation_semantic_value ();
+	      bool ignored = contract_control_is_ignored (eff_ctrl, side, fn,
+							  /*quiet=*/true);
+	      uint64_t bits = 0;
+	      if (ignored) bits |= (1u << 0);
+	      if (contract_control_constifies (eff_ctrl, side, fn, true))
+		bits |= (1u << 1);
+	      if (contract_control_assumable (eff_ctrl, side, fn, true))
+		bits |= (1u << 2);
+	      if (contract_control_omits_comment (eff_ctrl, side, fn, true))
+		bits |= (1u << 3);
+	      if (contract_control_omits_source_location (eff_ctrl, side, fn,
+							  true))
+		bits |= (1u << 4);
+	      if (contract_control_forces_client_side (eff_ctrl, side, fn,
+						       true))
+		bits |= (1u << 5);
+	      if (contract_control_forces_definition_side (eff_ctrl, side, fn,
+							   true))
+		bits |= (1u << 6);
+	      if (contract_control_is_conveyor (eff_ctrl, side, fn, true))
+		bits |= (1u << 7);
+	      if (contract_control_is_symbolic (eff_ctrl, side, fn, true))
+		bits |= (1u << 8);
+	      if (contract_control_inherited (eff_ctrl, side, fn, true))
+		bits |= (1u << 9);
+	      if (!is_assert && contract_runs_on_side (contract, side, fn))
+		bits |= (1u << 10);
+
+	      contract_uniform_hash_u64 (ctx, sem);
+	      contract_uniform_hash_u64 (ctx, bits);
+
+	      /* Group-configured CCOs without compute_semantic read the TU's
+		 -fcontracts-group-evaluation-semantic= rules table.  */
+	      if (ctype && CLASS_TYPE_P (ctype) && COMPLETE_TYPE_P (ctype)
+		  && !contract_control_query_member (ctype, "compute_semantic")
+		  && contract_control_query_member (ctype, "groups")
+		  && !contract_group_semantic_table.is_empty ())
 		{
-		  contract_uniform_hash_str (ctx, entry->name);
-		  contract_uniform_hash_u64 (ctx, entry->semantic);
+		  unsigned ix;
+		  contract_group_semantic_entry *entry;
+		  FOR_EACH_VEC_ELT (contract_group_semantic_table, ix, entry)
+		    {
+		      contract_uniform_hash_str (ctx, entry->name);
+		      contract_uniform_hash_u64 (ctx, entry->semantic);
+		    }
 		}
 	    }
 	}
       else
 	{
+	  /* Bare C++26 assertions have no uniform-semantics opt-in: hash only
+	     their bare-contract identity (and predicate AST below) so valid
+	     mixed-mode builds still link while ODR mismatches fail.  */
 	  contract_uniform_hash_str (ctx, "<bare>");
-	  contract_uniform_hash_u64 (ctx, contract_evaluation_semantic_value ());
-	  contract_uniform_hash_u64 (ctx,
-				     (!is_assert
-				      && contract_runs_on_side (contract, side,
-								fn)) ? 1 : 0);
 	}
     }
 
@@ -49090,9 +49099,8 @@ contract_variant_collect_refs (symtab_node *node, contract_variant_refs *refs)
 void
 contract_uniform_guard_at_eof ()
 {
-  if (!flag_contracts || seen_error () || flag_syntax_only)
-    return;
-  if (flag_contract_uniform_check && flag_contract_variant_mangling)
+  if (!flag_contracts || flag_contract_variant_mangling || seen_error ()
+      || flag_syntax_only)
     return;
 
 #if defined (NO_DOT_IN_LABEL)
@@ -49103,12 +49111,63 @@ contract_uniform_guard_at_eof ()
   const char *group_sep = ".";
 #endif
 
-  hash_set<tree> emitted_guards;
-  auto_vec<std::pair<tree, uint64_t>> emitted_checks;
+  /* Compute the set of symtab definitions actually reachable from this TU's
+     non-vague roots (strong functions/globals, explicit instantiations,
+     exported module inline definitions, and force_output symbols) so unused
+     header inline functions that merely call each other emit no guards.  */
+  hash_set<symtab_node *> reachable;
+  auto_vec<symtab_node *> worklist;
+  auto mark_reachable = [&] (symtab_node *s) {
+    if (s && s->definition && !reachable.add (s))
+      worklist.safe_push (s);
+  };
+
   cgraph_node *node;
   FOR_EACH_DEFINED_FUNCTION (node)
     {
+      tree d = node->decl;
+      bool is_root = ((TREE_PUBLIC (d) && !DECL_EXTERNAL (d)
+		       && !contract_variant_vague_p (d))
+		      || DECL_STATIC_CONSTRUCTOR (d)
+		      || DECL_STATIC_DESTRUCTOR (d)
+		      || node->force_output
+		      || flag_keep_inline_functions
+		      || (DECL_LANG_SPECIFIC (d)
+			  && (DECL_EXPLICIT_INSTANTIATION (d)
+			      || DECL_MODULE_EXPORT_P (d))));
+      if (is_root)
+	mark_reachable (node);
+    }
+  varpool_node *vroot;
+  FOR_EACH_DEFINED_VARIABLE (vroot)
+    {
+      tree d = vroot->decl;
+      if ((TREE_PUBLIC (d) && !DECL_EXTERNAL (d)
+	   && !DECL_COMDAT (d) && !DECL_ONE_ONLY (d))
+	  || vroot->force_output)
+	mark_reachable (vroot);
+    }
+  while (!worklist.is_empty ())
+    {
+      symtab_node *cur = worklist.pop ();
+      contract_variant_refs refs;
+      contract_variant_collect_refs (cur, &refs);
+      for (tree sym : refs.symbols)
+	if (sym && (TREE_CODE (sym) == FUNCTION_DECL
+		    || (VAR_P (sym) && (TREE_STATIC (sym) || DECL_EXTERNAL (sym)))))
+	  mark_reachable (symtab_node::get (sym));
+      for (tree sym : refs.virtuals)
+	if (sym && TREE_CODE (sym) == FUNCTION_DECL)
+	  mark_reachable (symtab_node::get (sym));
+    }
+
+  hash_set<tree> emitted_guards;
+  auto_vec<std::pair<tree, uint64_t>> emitted_checks;
+  FOR_EACH_DEFINED_FUNCTION (node)
+    {
       if (node->alias)
+	continue;
+      if (!reachable.contains (node))
 	continue;
       tree decl = node->decl;
       if (!contract_variant_vague_p (decl))
@@ -49117,12 +49176,12 @@ contract_uniform_guard_at_eof ()
 	continue;
 
       tree origin = contract_variant_origin (decl);
-      /* Skip inline functions that were never ODR-used in this TU, while
-	 keeping any ODR-used inline function even if IPA will later inline
-	 every call to it.  */
-      if (DECL_DECLARED_INLINE_P (decl)
-	  && !TREE_USED (decl) && !TREE_USED (origin)
-	  && !node->force_output && !node->callers && !node->has_aliases_p ())
+      /* Skip always_inline functions (such as std::move/std::forward): they
+	 are inlined at every call site and have no out-of-line COMDAT body to
+	 suffer link-order merging.  */
+      if (lookup_attribute ("always_inline", DECL_ATTRIBUTES (decl))
+	  || (origin != decl
+	      && lookup_attribute ("always_inline", DECL_ATTRIBUTES (origin))))
 	continue;
 
       tree specs = get_fn_contract_specifiers (origin);
@@ -49132,11 +49191,19 @@ contract_uniform_guard_at_eof ()
 	assert_attr = lookup_attribute ("contract uniform assert",
 					DECL_ATTRIBUTES (origin));
       if (!specs && !assert_attr)
-	continue;
+	{
+	  if (flag_contract_uniform_check < 2)
+	    continue;
+	  if (DECL_ARTIFICIAL (decl) && !DECL_DEFAULTED_FN (decl))
+	    continue;
+	}
 
       md5_ctx ctx;
       md5_init_ctx (&ctx);
-      bool opted_in = flag_contract_uniform_check;
+      bool opted_in = (flag_contract_uniform_check > 0);
+
+      if (!specs && !assert_attr)
+	contract_uniform_hash_str (&ctx, "<no-contracts>");
 
       if (specs)
 	for (tree c : tree_vec_range (specs))
@@ -49202,10 +49269,12 @@ contract_uniform_guard_at_eof ()
       emitted_checks.safe_push ({guard, hash64});
     }
 
-  /* Emit a load-time (.init_array) check reading each guard through a
-     volatile pointer so ELF dynamic symbol interposition across shared
-     libraries (DT_NEEDED / dlopen) detects mismatched hashes at load time.  */
-  if (!emitted_checks.is_empty ())
+  /* Under -fPIC/-fPIE, emit a load-time (.init_array) check reading each
+     guard through a volatile pointer so ELF dynamic symbol interposition
+     across shared libraries (DT_NEEDED / dlopen) detects mismatched hashes
+     at load time.  Non-PIC executables skip the .init_array check (any
+     loaded -fPIC shared library still verifies against their exported guard).  */
+  if (flag_pic && !emitted_checks.is_empty ())
     {
       tree body = alloc_stmt_list ();
       tree u64_type = uint64_type_node ? uint64_type_node

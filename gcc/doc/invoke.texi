@@ -231,7 +231,7 @@ in the following sections.
 -fcontracts-client-check=@r{[}none@r{|}pre@r{|}all@r{]}
 -fcontracts-definition-check=@r{[}on@r{|}off@r{]}
 -fcontracts-implicit-include  -fcontract-variant-mangling
--fcontract-uniform-check
+-fcontract-uniform-check=@r{[}none@r{|}contracts@r{|}full@r{]}
 -fcoroutines  -fdiagnostics-all-candidates
 -fno-elide-constructors
 -fno-enforce-eh-specs
@@ -3526,20 +3526,33 @@ A precompiled header built with other contract options is not used.
 @opindex fcontract-uniform-check
 @opindex fno-contract-uniform-check
 @item -fcontract-uniform-check
+@itemx -fcontract-uniform-check=@var{mode}
 Emit a strong 8-byte guard symbol holding the 64-bit contract hash inside
-a hash-keyed COMDAT group for every vague-linkage function that carries a
-contract assertion, together with a load-time (@code{.init_array}) check
-reading the guard through the GOT.  The hash covers each assertion's
-effective semantics, control-object type, and normalized predicate AST
-(independent of parameter names and source formatting).  Translation units
-that agree share the COMDAT group and link cleanly; mismatched object
-files fail at static link time with a duplicate-definition error, and
-mismatched shared libraries linked via @code{DT_NEEDED} or loaded via
-@code{dlopen} trap immediately at load time when dynamic symbol
-interposition resolves to a differing hash.  Cannot be combined with
-@option{-fcontract-variant-mangling}.  Individual contract control
-objects can also opt into this check without the flag by defining
-@code{static constexpr bool require_uniform_semantics(assertion_static_info)}.
+a hash-keyed COMDAT group for vague-linkage functions, together with a
+load-time (@code{.init_array}) check reading the guard through the GOT when
+compiling position-independent code (@option{-fPIC}/@option{-fPIE}).
+Functions marked @code{always_inline} (such as @code{std::move} and
+@code{std::forward}) are skipped.
+@var{mode} is @samp{none} (the default: enforce only control objects that
+define @code{require_uniform_semantics}), @samp{contracts} (same as bare
+@option{-fcontract-uniform-check}: also guard every contract-bearing
+vague-linkage function), or @samp{full} (also emit a sentinel guard on
+contract-free ODR-used vague-linkage functions so linking a contract-bearing
+definition against a contract-free definition fails in either link order
+and at dynamic load time).  For every guarded assertion, the hash covers
+its kind, control-object type, and normalized predicate AST (independent
+of parameter names and source formatting); for assertions whose control
+object returns @code{true} from @code{require_uniform_semantics}, the hash
+also covers the effective evaluation semantic and compile-time traits.
+Thus valid C++26 mixed-mode builds using non-uniform assertions continue
+to link cleanly under @samp{contracts} and @samp{full}, while ODR
+mismatches in predicates, control objects, or contract presence fail at
+static link time with a duplicate-definition error and trap at dynamic
+load time across @code{DT_NEEDED} or @code{dlopen}.  Cannot be combined
+with @option{-fcontract-variant-mangling}; when
+@option{-fcontract-variant-mangling} is enabled, uniform-check guards
+(including for @code{require_uniform_semantics} control objects) are
+disabled so mixed-hardening builds can coexist via variant symbols.
 
 @opindex fcontract-conveyor-proofs
 @opindex fno-contract-conveyor-proofs

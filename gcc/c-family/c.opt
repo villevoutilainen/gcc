@@ -2031,9 +2031,25 @@ fcontract-variant-mangling
 C++ ObjC++ Var(flag_contract_variant_mangling) Init(0)
 Give the vague-linkage functions whose code depends on non-default contract options symbols of their own.
 
+Enum
+Name(contract_uniform_check) Type(int) UnknownError(argument %qs must be %<none%>, %<contracts%>, or %<full%>)
+
+EnumValue
+Enum(contract_uniform_check) String(none) Value(0)
+
+EnumValue
+Enum(contract_uniform_check) String(contracts) Value(1)
+
+EnumValue
+Enum(contract_uniform_check) String(full) Value(2)
+
 fcontract-uniform-check
-C++ ObjC++ Var(flag_contract_uniform_check) Init(0)
+C++ ObjC++ Alias(fcontract-uniform-check=, contracts, none)
 Emit a hash-keyed COMDAT guard for every contract-bearing vague-linkage function so differing contract semantics or predicates fail at link time.
+
+fcontract-uniform-check=
+C++ ObjC++ Joined RejectNegative Enum(contract_uniform_check) Var(flag_contract_uniform_check) Init(0)
+-fcontract-uniform-check=[none|contracts|full]	Emit hash-keyed COMDAT guards for vague-linkage functions (contracts: contract-bearing only; full: contract-free too).
 
 fcontracts-implicit-include
 C++ ObjC++ Var(flag_contracts_implicit_include) Init(0)
