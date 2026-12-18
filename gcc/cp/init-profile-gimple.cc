@@ -391,6 +391,21 @@ ip_must_init_body_check_exempt_p (tree fndecl)
 	 || id_equal (DECL_NAME (fndecl), "now_init_in_place");
 }
 
+/* True if FNDECL is one of <utility>'s sanctioned init-profile escape hatches
+   whose body intentionally changes pointer/reference flavor on return.  */
+
+static bool
+ip_return_flavor_exempt_p (tree fndecl)
+{
+  if (!fndecl || !decl_in_std_namespace_p (fndecl))
+    return false;
+  return id_equal (DECL_NAME (fndecl), "now_init")
+	 || id_equal (DECL_NAME (fndecl), "now_init_in_place")
+	 || id_equal (DECL_NAME (fndecl), "escape_uninit")
+	 || id_equal (DECL_NAME (fndecl), "escape_ref_to_uninit")
+	 || id_equal (DECL_NAME (fndecl), "now_uninit");
+}
+
 /* Record, in S, how STMT relates to S->var: a direct read, a direct
    write (an "initializing event", same as P4222 S4.6's "for a
    built-in type, [writing an uninitialized object is] simply a
@@ -494,7 +509,7 @@ ip_scan_stmt_for_var (gimple *stmt, ip_addr_taken_scan *s)
 		 assignment of &var into such a pointer, not just its
 		 initializer.  */
 	      tree lhs_var = ip_underlying_var (lhs);
-	      if (!(lhs_var && TREE_CODE (TREE_TYPE (lhs_var)) == POINTER_TYPE
+	      if (!(lhs_var && POINTER_TYPE_P (TREE_TYPE (lhs_var))
 		    && profiles_uninit_pointee_p (lhs_var)))
 		s->other_addr_of_stmts.safe_push (stmt);
 	    }
@@ -861,7 +876,7 @@ static bool
 ip_addr_of_field_dest_flavored_p (tree dest)
 {
   tree dest_var = ip_underlying_var (dest);
-  return dest_var && TREE_CODE (TREE_TYPE (dest_var)) == POINTER_TYPE
+  return dest_var && POINTER_TYPE_P (TREE_TYPE (dest_var))
 	 && profiles_uninit_pointee_p (dest_var);
 }
 
@@ -2659,7 +2674,7 @@ ip_arg_uninit_flavored_p_1 (tree arg, int depth, function *fun,
       tree var = SSA_NAME_VAR (arg);
       if (var
 	  && (VAR_P (var) || TREE_CODE (var) == PARM_DECL)
-	  && TREE_CODE (TREE_TYPE (var)) == POINTER_TYPE)
+	  && POINTER_TYPE_P (TREE_TYPE (var)))
 	return profiles_uninit_pointee_p (var);
       return false;
     }
@@ -2680,7 +2695,7 @@ ip_arg_uninit_flavored_p_1 (tree arg, int depth, function *fun,
   if (TREE_CODE (arg) == COMPONENT_REF)
     {
       tree field = TREE_OPERAND (arg, 1);
-      if (TREE_CODE (TREE_TYPE (field)) == POINTER_TYPE)
+      if (POINTER_TYPE_P (TREE_TYPE (field)))
 	return profiles_uninit_pointee_p (field);
       return false;
     }
@@ -2695,7 +2710,7 @@ ip_arg_uninit_flavored_p_1 (tree arg, int depth, function *fun,
      because it happens to reach this function as 'src' itself rather
      than as 'SSA_NAME_VAR (src_N)'.  */
   if ((VAR_P (arg) || TREE_CODE (arg) == PARM_DECL)
-      && TREE_CODE (TREE_TYPE (arg)) == POINTER_TYPE)
+      && POINTER_TYPE_P (TREE_TYPE (arg)))
     return profiles_uninit_pointee_p (arg);
   return false;
 }
@@ -2868,7 +2883,7 @@ ip_check_call_flavor_consistency (gimple *stmt, tree enclosing_fndecl,
      the shape this block exists for.  */
   tree lhs = gimple_call_lhs (stmt);
   tree lhs_var = lhs ? ip_underlying_var (lhs) : NULL_TREE;
-  if (lhs_var && TREE_CODE (TREE_TYPE (lhs_var)) == POINTER_TYPE)
+  if (lhs_var && POINTER_TYPE_P (TREE_TYPE (lhs_var)))
     {
       bool dst_flavor = profiles_uninit_pointee_p (lhs_var);
       /* std::now_uninit's own call is itself exactly this
@@ -2969,11 +2984,13 @@ ip_check_return_flavor_consistency (gimple *stmt, tree enclosing_fndecl,
   tree retval = gimple_return_retval (as_a<greturn *> (stmt));
   if (!retval || ip_arg_null_pointer_p (retval))
     return;
-  tree retval_decl = ip_resolve_underlying_decl (retval);
-  if (retval_decl && TREE_CODE (retval_decl) == PARM_DECL
-      && profiles_uninit_pointee_p (retval_decl))
+  if (ip_return_flavor_exempt_p (enclosing_fndecl))
     return;
   bool fn_flavor = profiles_uninit_pointee_p (enclosing_fndecl);
+  tree retval_decl = ip_resolve_underlying_decl (retval);
+  if (!fn_flavor && retval_decl && TREE_CODE (retval_decl) == PARM_DECL
+      && lookup_attribute ("must_init", DECL_ATTRIBUTES (retval_decl)) != NULL_TREE)
+    return;
   bool retval_flavor = ip_arg_uninit_flavored_p (retval, fun, stmt, cache);
   if (fn_flavor == retval_flavor)
     return;
@@ -3052,7 +3069,7 @@ ip_check_assign_flavor_consistency (gimple *stmt, tree enclosing_fndecl,
   if (!is_gimple_assign (stmt) || !gimple_assign_single_p (stmt))
     return;
   tree lhs = gimple_assign_lhs (stmt);
-  if (TREE_CODE (TREE_TYPE (lhs)) != POINTER_TYPE)
+  if (!POINTER_TYPE_P (TREE_TYPE (lhs)))
     return;
   tree lhs_var = ip_underlying_var (lhs);
   if (!lhs_var)
