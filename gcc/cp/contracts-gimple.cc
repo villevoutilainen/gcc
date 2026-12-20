@@ -9956,26 +9956,40 @@ cg_check_call (gcall *call, hash_map<tree, cg_fact> &established,
 	  oa_unprovable_reason reason = OA_UNPROVABLE_NO_FACT;
 	  {
 	    hash_map<tree, cg_rel_fact> empty_rel_cache;
-	    tree_code fact_code;
-	    tree fact_rhs;
-	    cg_range_lite fact_offset;
-	    bool fact_conveyor_established;
-	    if (cg_get_relational (sub_param, established_rel, empty_rel_cache,
-				     established_range, scalar_range_cache, ranger,
-				     check_as_conveyor, check_as_symbolic,
-				     &fact_code, &fact_rhs, &fact_offset,
-				     &fact_conveyor_established))
+	    bool proven = false;
+	    for (int side = 0; side < 2 && !proven; ++side)
 	      {
-		if (fact_rhs != sub_other)
-		  reason = OA_UNPROVABLE_WRONG_IDENTITY;
+		tree from = side ? sub_other : sub_param;
+		tree to = side ? sub_param : sub_other;
+		tree_code need
+		  = side ? swap_tree_comparison (rel_code) : rel_code;
+		tree_code fact_code;
+		tree fact_rhs;
+		cg_range_lite fact_offset;
+		bool fact_conveyor_established;
+		if (!cg_get_relational (from, established_rel,
+					empty_rel_cache, established_range,
+					scalar_range_cache, ranger,
+					check_as_conveyor, check_as_symbolic,
+					&fact_code, &fact_rhs, &fact_offset,
+					&fact_conveyor_established))
+		  continue;
+		if (fact_rhs != to)
+		  {
+		    if (reason == OA_UNPROVABLE_NO_FACT)
+		      reason = OA_UNPROVABLE_WRONG_IDENTITY;
+		  }
 		else if (require_conveyor && !fact_conveyor_established)
 		  reason = OA_UNPROVABLE_WEAKER_PROVENANCE;
-		else if (oa_relational_code_implies (fact_code, rel_code)
-			 && cg_offset_compatible_with_code (fact_offset, rel_code))
-		  continue; /* Proven true: silently discharged.  */
+		else if (oa_relational_code_implies (fact_code, need)
+			 && cg_offset_compatible_with_code (fact_offset,
+							    need))
+		  proven = true;
 		else
 		  reason = OA_UNPROVABLE_RANGE_PARTIAL;
 	      }
+	    if (proven)
+	      continue; /* Proven true: silently discharged.  */
 	  }
 
 	  /* Bounds-proving demo (see .claude/plans/lazy-stirring-pearl.md):
@@ -10198,19 +10212,32 @@ cg_check_call (gcall *call, hash_map<tree, cg_fact> &established,
 	  tree sub_lhs_receiver = cg_resolve_value_argument (call, lhs_argno);
 	  tree sub_rhs_receiver = cg_resolve_value_argument (call, rhs_argno);
 
-	  tree_code fact_code;
-	  tree fact_rhs_receiver, fact_rhs_callee;
-	  bool fact_conveyor_established;
-	  if (cg_get_call_call_relational (sub_lhs_receiver, lhs_callee,
-					     established_call_call_rel,
-					     &fact_code, &fact_rhs_receiver,
-					     &fact_rhs_callee,
-					     &fact_conveyor_established)
-	      && oa_relational_code_implies (fact_code, call_code)
-	      && (!require_conveyor || fact_conveyor_established)
-	      && fact_rhs_callee == rhs_callee
-	      && (oa_strip_to_receiver_identity (fact_rhs_receiver)
-		  == oa_strip_to_receiver_identity (sub_rhs_receiver)))
+	  bool proven_cc = false;
+	  for (int side = 0; side < 2 && !proven_cc; ++side)
+	    {
+	      tree from_recv = side ? sub_rhs_receiver : sub_lhs_receiver;
+	      tree from_callee = side ? rhs_callee : lhs_callee;
+	      tree to_recv = side ? sub_lhs_receiver : sub_rhs_receiver;
+	      tree to_callee = side ? lhs_callee : rhs_callee;
+	      tree_code need
+		= side ? swap_tree_comparison (call_code) : call_code;
+	      tree_code fact_code;
+	      tree fact_rhs_receiver, fact_rhs_callee;
+	      bool fact_conveyor_established;
+	      if (cg_get_call_call_relational (from_recv, from_callee,
+					       established_call_call_rel,
+					       &fact_code,
+					       &fact_rhs_receiver,
+					       &fact_rhs_callee,
+					       &fact_conveyor_established)
+		  && oa_relational_code_implies (fact_code, need)
+		  && (!require_conveyor || fact_conveyor_established)
+		  && fact_rhs_callee == to_callee
+		  && (oa_strip_to_receiver_identity (fact_rhs_receiver)
+		      == oa_strip_to_receiver_identity (to_recv)))
+		proven_cc = true;
+	    }
+	  if (proven_cc)
 	    continue; /* Proven true: silently discharged.  */
 	  /* By a branch: cg_check_call_relational_fact.  */
 	  if (cg_proven_call_call_conjuncts
@@ -15050,6 +15077,47 @@ cg_compute_assert_memory_verdicts (gcall *call, cg_dom_fact_state &state,
 	    }
 	  continue;
 	}
+      tree other;
+      if (cg_array_bounds
+	  && oa_match_comparison_against_param (c, &decl, &code, &other,
+						/*allow_var_decl=*/true))
+	{
+	  tree va = cg_contract_check_decl_value (call, struct_var, decls, decl);
+	  tree vb = cg_contract_check_decl_value (call, struct_var, decls, other);
+	  if (va && vb && INTEGRAL_TYPE_P (TREE_TYPE (va))
+	      && INTEGRAL_TYPE_P (TREE_TYPE (vb)))
+	    for (int flavor = 0; flavor < 2; ++flavor)
+	      {
+		bool require_conveyor = flavor == 0;
+		hash_map<tree, cg_rel_fact> empty_rel_cache;
+		for (int side = 0; side < 2; ++side)
+		  {
+		    tree from = side ? vb : va, to = side ? va : vb;
+		    tree_code need
+		      = side ? swap_tree_comparison (code) : code;
+		    tree_code fact_code;
+		    tree fact_rhs;
+		    cg_range_lite fact_offset;
+		    bool fact_conveyor;
+		    if (cg_get_relational (from, state.rel, empty_rel_cache,
+					   *cg_array_bounds->established_range,
+					   *cg_array_bounds->scalar_range_cache,
+					   cg_array_bounds->ranger,
+					   require_conveyor, !require_conveyor,
+					   &fact_code, &fact_rhs, &fact_offset,
+					   &fact_conveyor)
+			&& fact_rhs == to
+			&& (!require_conveyor || fact_conveyor)
+			&& oa_relational_code_implies (fact_code, need)
+			&& cg_offset_compatible_with_code (fact_offset, need))
+		      {
+			v->verdict[i][flavor] = CG_VERDICT_TRUE;
+			break;
+		      }
+		  }
+	      }
+	  continue;
+	}
       if (cg_relt_assert_verdicts (c, call, struct_var, decls, state,
 				   v->verdict[i], v->text[i],
 				   sizeof v->text[i]))
@@ -15746,43 +15814,130 @@ cg_dom_fact_state_merge (cg_dom_fact_state *dst, cg_dom_fact_state &src,
     dst->call.remove (k);
 
   auto_vec<tree> rel_remove;
+  auto_vec<std::pair<tree, cg_rel_fact>> rel_update;
   for (auto it : dst->rel)
     {
       const cg_rel_fact *ov = src.rel.get (it.first);
-      if (!ov || ov->code != it.second.code || ov->rhs != it.second.rhs
-	  || !cg_range_lite_equal (ov->offset, it.second.offset)
-	  || ov->conveyor_established != it.second.conveyor_established)
+      tree_code other_code = ERROR_MARK;
+      bool other_conveyor = false;
+      if (ov && ov->rhs == it.second.rhs
+	  && cg_range_lite_equal (ov->offset, it.second.offset))
+	{
+	  other_code = ov->code;
+	  other_conveyor = ov->conveyor_established;
+	}
+      else if (cg_range_lite_equal (it.second.offset, cg_range_lite_exact (0)))
+	{
+	  const cg_rel_fact *rev = src.rel.get (it.second.rhs);
+	  if (rev && rev->rhs == it.first
+	      && cg_range_lite_equal (rev->offset, cg_range_lite_exact (0)))
+	    {
+	      other_code = swap_tree_comparison (rev->code);
+	      other_conveyor = rev->conveyor_established;
+	    }
+	}
+      tree_code joined
+	= (other_code != ERROR_MARK
+	   ? oa_relational_code_join (it.second.code, other_code)
+	   : ERROR_MARK);
+      if (joined == ERROR_MARK)
 	rel_remove.safe_push (it.first);
+      else
+	{
+	  bool conv = it.second.conveyor_established && other_conveyor;
+	  if (joined != it.second.code || conv != it.second.conveyor_established)
+	    {
+	      cg_rel_fact merged = it.second;
+	      merged.code = joined;
+	      merged.conveyor_established = conv;
+	      rel_update.safe_push ({ it.first, merged });
+	    }
+	}
     }
   for (auto t : rel_remove)
     dst->rel.remove (t);
+  for (auto &u : rel_update)
+    dst->rel.put (u.first, u.second);
 
   auto_vec<tree> call_rel_remove;
+  auto_vec<std::pair<tree, cg_call_rel_fact>> call_rel_update;
   for (auto it : dst->call_rel)
     {
       const cg_call_rel_fact *ov = src.call_rel.get (it.first);
-      if (!ov || ov->code != it.second.code
-	  || ov->rhs_receiver != it.second.rhs_receiver
-	  || ov->rhs_callee != it.second.rhs_callee
-	  || !cg_range_lite_equal (ov->offset, it.second.offset)
-	  || ov->conveyor_established != it.second.conveyor_established)
+      tree_code joined
+	= (ov && ov->rhs_receiver == it.second.rhs_receiver
+	   && ov->rhs_callee == it.second.rhs_callee
+	   && cg_range_lite_equal (ov->offset, it.second.offset)
+	   ? oa_relational_code_join (it.second.code, ov->code)
+	   : ERROR_MARK);
+      if (joined == ERROR_MARK)
 	call_rel_remove.safe_push (it.first);
+      else
+	{
+	  bool conv
+	    = it.second.conveyor_established && ov->conveyor_established;
+	  if (joined != it.second.code || conv != it.second.conveyor_established)
+	    {
+	      cg_call_rel_fact merged = it.second;
+	      merged.code = joined;
+	      merged.conveyor_established = conv;
+	      call_rel_update.safe_push ({ it.first, merged });
+	    }
+	}
     }
   for (auto t : call_rel_remove)
     dst->call_rel.remove (t);
+  for (auto &u : call_rel_update)
+    dst->call_rel.put (u.first, u.second);
 
   auto_vec<std::pair<tree, tree>> call_call_remove;
+  auto_vec<std::pair<std::pair<tree, tree>, cg_call_call_rel_fact>>
+    call_call_update;
   for (auto it : dst->call_call)
     {
       const cg_call_call_rel_fact *ov = src.call_call.get (it.first);
-      if (!ov || ov->code != it.second.code
-	  || ov->rhs_receiver != it.second.rhs_receiver
-	  || ov->rhs_callee != it.second.rhs_callee
-	  || ov->conveyor_established != it.second.conveyor_established)
+      tree_code other_code = ERROR_MARK;
+      bool other_conveyor = false;
+      if (ov && ov->rhs_receiver == it.second.rhs_receiver
+	  && ov->rhs_callee == it.second.rhs_callee)
+	{
+	  other_code = ov->code;
+	  other_conveyor = ov->conveyor_established;
+	}
+      else
+	{
+	  const cg_call_call_rel_fact *rev
+	    = src.call_call.get ({ it.second.rhs_receiver,
+				   it.second.rhs_callee });
+	  if (rev && rev->rhs_receiver == it.first.first
+	      && rev->rhs_callee == it.first.second)
+	    {
+	      other_code = swap_tree_comparison (rev->code);
+	      other_conveyor = rev->conveyor_established;
+	    }
+	}
+      tree_code joined
+	= (other_code != ERROR_MARK
+	   ? oa_relational_code_join (it.second.code, other_code)
+	   : ERROR_MARK);
+      if (joined == ERROR_MARK)
 	call_call_remove.safe_push (it.first);
+      else
+	{
+	  bool conv = it.second.conveyor_established && other_conveyor;
+	  if (joined != it.second.code || conv != it.second.conveyor_established)
+	    {
+	      cg_call_call_rel_fact merged = it.second;
+	      merged.code = joined;
+	      merged.conveyor_established = conv;
+	      call_call_update.safe_push ({ it.first, merged });
+	    }
+	}
     }
   for (auto t : call_call_remove)
     dst->call_call.remove (t);
+  for (auto &u : call_call_update)
+    dst->call_call.put (u.first, u.second);
 
   auto_vec<tree> oa_live_remove;
   for (tree t : dst->oa_live)
@@ -17462,13 +17617,25 @@ cg_check_call_relational_fact (gcall *call,
 								  rhs_argno));
 	  if (!l_identity || !r_identity)
 	    continue;
-	  const cg_call_call_rel_fact *fact
-	    = state.call_call.get ({l_identity, lhs_callee});
-	  if (fact
-	      && fact->rhs_callee == rhs_callee
-	      && cg_gimple_object_identity (fact->rhs_receiver) == r_identity
-	      && oa_relational_code_implies (fact->code, call_code)
-	      && cg_proven_call_call_conjuncts)
+	  bool proven_cc = false;
+	  for (int side = 0; side < 2 && !proven_cc; ++side)
+	    {
+	      tree from_id = side ? r_identity : l_identity;
+	      tree from_callee = side ? rhs_callee : lhs_callee;
+	      tree to_id = side ? l_identity : r_identity;
+	      tree to_callee = side ? lhs_callee : rhs_callee;
+	      tree_code need
+		= side ? swap_tree_comparison (call_code) : call_code;
+	      const cg_call_call_rel_fact *fact
+		= state.call_call.get ({ from_id, from_callee });
+	      if (fact
+		  && fact->rhs_callee == to_callee
+		  && cg_gimple_object_identity (fact->rhs_receiver) == to_id
+		  && (!require_conveyor || fact->conveyor_established)
+		  && oa_relational_code_implies (fact->code, need))
+		proven_cc = true;
+	    }
+	  if (proven_cc && cg_proven_call_call_conjuncts)
 	    {
 	      cg_proven_call_call_conjuncts->add ({call, *conjuncts[i]});
 	      continue;
@@ -17548,20 +17715,32 @@ cg_check_call_relational_fact (gcall *call,
 	  hash_map<tree, cg_rel_fact> empty_rel_cache;
 	  hash_map<tree, cg_range_lite> empty_scalar_range_cache2;
 
-	  tree_code fact_code;
-	  tree fact_rhs;
-	  cg_range_lite fact_offset;
-	  bool fact_conveyor_established;
-	  if (cg_get_relational (sub_param, state.rel, empty_rel_cache,
-				   established_range, empty_scalar_range_cache2,
-				   ranger, check_as_conveyor, check_as_symbolic,
-				   &fact_code, &fact_rhs, &fact_offset,
-				   &fact_conveyor_established)
-	      && oa_relational_code_implies (fact_code, rel_code)
-	      && cg_offset_compatible_with_code (fact_offset, rel_code)
-	      && (!require_conveyor || fact_conveyor_established)
-	      && fact_rhs == sub_other)
-	    verdict_out->add (call); /* Proven true: silently discharged.  */
+	  for (int side = 0; side < 2; ++side)
+	    {
+	      tree from = side ? sub_other : sub_param;
+	      tree to = side ? sub_param : sub_other;
+	      tree_code need
+		= side ? swap_tree_comparison (rel_code) : rel_code;
+	      tree_code fact_code;
+	      tree fact_rhs;
+	      cg_range_lite fact_offset;
+	      bool fact_conveyor_established;
+	      if (cg_get_relational (from, state.rel, empty_rel_cache,
+				     established_range,
+				     empty_scalar_range_cache2,
+				     ranger, check_as_conveyor,
+				     check_as_symbolic,
+				     &fact_code, &fact_rhs, &fact_offset,
+				     &fact_conveyor_established)
+		  && oa_relational_code_implies (fact_code, need)
+		  && cg_offset_compatible_with_code (fact_offset, need)
+		  && (!require_conveyor || fact_conveyor_established)
+		  && fact_rhs == to)
+		{
+		  verdict_out->add (call); /* Proven true: silently discharged.  */
+		  break;
+		}
+	    }
 	}
     }
 }
@@ -20612,6 +20791,9 @@ cg_check_contract_assert (gcall *call, hash_map<tree, cg_fact> &established,
 	      if (va && vb)
 		{
 		  verdict = CG_VERDICT_UNKNOWN;
+		  if (mem && i < cg_assert_memory_verdicts::max_conjuncts
+		      && (*mem)->verdict[i][flavor] == CG_VERDICT_TRUE)
+		    verdict = CG_VERDICT_TRUE;
 		  hash_map<tree, cg_rel_fact> empty_rel_cache;
 		  tree_code fact_code;
 		  tree fact_rhs;

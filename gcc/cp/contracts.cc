@@ -15257,15 +15257,40 @@ public:
       for (auto it : m_relational_map)
 	{
 	  const oa_relational_fact *ov = other.m_relational_map.get (it.first);
-	  if (!ov || ov->code != it.second.code || ov->rhs != it.second.rhs
-	      || !oa_range_fact_equal (ov->offset, it.second.offset))
+	  tree_code other_code = ERROR_MARK;
+	  bool other_conveyor = false;
+	  if (ov && ov->rhs == it.second.rhs
+	      && oa_range_fact_equal (ov->offset, it.second.offset))
+	    {
+	      other_code = ov->code;
+	      other_conveyor = ov->conveyor_established;
+	    }
+	  else if (it.second.offset.has_lo && it.second.offset.has_hi
+		   && it.second.offset.lo == 0 && it.second.offset.hi == 0)
+	    {
+	      const oa_relational_fact *rev
+		= other.m_relational_map.get (it.second.rhs);
+	      if (rev && rev->rhs == it.first
+		  && rev->offset.has_lo && rev->offset.has_hi
+		  && rev->offset.lo == 0 && rev->offset.hi == 0)
+		{
+		  other_code = swap_tree_comparison (rev->code);
+		  other_conveyor = rev->conveyor_established;
+		}
+	    }
+	  tree_code joined
+	    = (other_code != ERROR_MARK
+	       ? oa_relational_code_join (it.second.code, other_code)
+	       : ERROR_MARK);
+	  if (joined == ERROR_MARK)
 	    {
 	      to_remove.safe_push (it.first);
 	      continue;
 	    }
 	  oa_relational_fact merged = it.second;
+	  merged.code = joined;
 	  merged.conveyor_established
-	    = it.second.conveyor_established && ov->conveyor_established;
+	    = it.second.conveyor_established && other_conveyor;
 	  to_keep.safe_push (it.first);
 	  kept_facts.safe_push (merged);
 	}
@@ -15521,15 +15546,19 @@ public:
     for (auto it : m_call_relational_map)
       {
 	const oa_call_relational_fact *ov = other.m_call_relational_map.get (it.first);
-	if (!ov || ov->code != it.second.code
-	    || ov->rhs_receiver != it.second.rhs_receiver
-	    || ov->rhs_callee != it.second.rhs_callee
-	    || !oa_range_fact_equal (ov->offset, it.second.offset))
+	tree_code joined
+	  = (ov && ov->rhs_receiver == it.second.rhs_receiver
+	     && ov->rhs_callee == it.second.rhs_callee
+	     && oa_range_fact_equal (ov->offset, it.second.offset)
+	     ? oa_relational_code_join (it.second.code, ov->code)
+	     : ERROR_MARK);
+	if (joined == ERROR_MARK)
 	  {
 	    to_remove.safe_push (it.first);
 	    continue;
 	  }
 	oa_call_relational_fact merged = it.second;
+	merged.code = joined;
 	merged.conveyor_established
 	  = it.second.conveyor_established && ov->conveyor_established;
 	to_keep.safe_push (it.first);
@@ -15625,16 +15654,39 @@ public:
       {
 	const oa_call_call_relational_fact *ov
 	  = other.m_call_call_relational_map.get (it.first);
-	if (!ov || ov->code != it.second.code
-	    || ov->rhs_receiver != it.second.rhs_receiver
-	    || ov->rhs_callee != it.second.rhs_callee)
+	tree_code other_code = ERROR_MARK;
+	bool other_conveyor = false;
+	if (ov && ov->rhs_receiver == it.second.rhs_receiver
+	    && ov->rhs_callee == it.second.rhs_callee)
+	  {
+	    other_code = ov->code;
+	    other_conveyor = ov->conveyor_established;
+	  }
+	else
+	  {
+	    const oa_call_call_relational_fact *rev
+	      = other.m_call_call_relational_map.get ({it.second.rhs_receiver,
+						       it.second.rhs_callee});
+	    if (rev && rev->rhs_receiver == it.first.first
+		&& rev->rhs_callee == it.first.second)
+	      {
+		other_code = swap_tree_comparison (rev->code);
+		other_conveyor = rev->conveyor_established;
+	      }
+	  }
+	tree_code joined
+	  = (other_code != ERROR_MARK
+	     ? oa_relational_code_join (it.second.code, other_code)
+	     : ERROR_MARK);
+	if (joined == ERROR_MARK)
 	  {
 	    to_remove.safe_push (it.first);
 	    continue;
 	  }
 	oa_call_call_relational_fact merged = it.second;
+	merged.code = joined;
 	merged.conveyor_established
-	  = it.second.conveyor_established && ov->conveyor_established;
+	  = it.second.conveyor_established && other_conveyor;
 	to_keep.safe_push (it.first);
 	kept_facts.safe_push (merged);
       }
@@ -27905,6 +27957,22 @@ oa_relational_code_implies (tree_code established, tree_code required)
     case EQ_EXPR: return required == LE_EXPR || required == GE_EXPR;
     default: return false;
     }
+}
+
+tree_code
+oa_relational_code_join (tree_code a, tree_code b)
+{
+  if (a == b)
+    return a;
+  if (oa_relational_code_implies (a, b))
+    return b;
+  if (oa_relational_code_implies (b, a))
+    return a;
+  if ((a == LT_EXPR && b == EQ_EXPR) || (a == EQ_EXPR && b == LT_EXPR))
+    return LE_EXPR;
+  if ((a == GT_EXPR && b == EQ_EXPR) || (a == EQ_EXPR && b == GT_EXPR))
+    return GE_EXPR;
+  return ERROR_MARK;
 }
 
 /* Does "A CODE B" hold, where A and B are both ordinary compile-time
@@ -43883,15 +43951,23 @@ oa_env_check_relational_fact_1 (oa_env &env, tree substituted_param,
     }
 
   oa_unprovable_reason reason = OA_UNPROVABLE_NO_FACT;
-  oa_relational_fact fact;
-  if (oa_get_relational (substituted_param, env, &fact))
+  for (int side = 0; side < 2; ++side)
     {
-      if (oa_strip_to_relational_operand (fact.rhs) != stripped_other)
-	reason = OA_UNPROVABLE_WRONG_IDENTITY;
+      tree from = side ? substituted_other : substituted_param;
+      tree to_stripped = side ? stripped_param : stripped_other;
+      tree_code need = side ? swap_tree_comparison (required_code) : required_code;
+      oa_relational_fact fact;
+      if (!oa_get_relational (from, env, &fact))
+	continue;
+      if (oa_strip_to_relational_operand (fact.rhs) != to_stripped)
+	{
+	  if (reason == OA_UNPROVABLE_NO_FACT)
+	    reason = OA_UNPROVABLE_WRONG_IDENTITY;
+	}
       else if (require_conveyor && !fact.conveyor_established)
 	reason = OA_UNPROVABLE_WEAKER_PROVENANCE;
-      else if (oa_relational_code_implies (fact.code, required_code)
-	       && oa_offset_compatible_with_code (fact.offset, required_code))
+      else if (oa_relational_code_implies (fact.code, need)
+	       && oa_offset_compatible_with_code (fact.offset, need))
 	return OA_PROVEN_TRUE;
       else
 	reason = OA_UNPROVABLE_RANGE_PARTIAL;
@@ -44259,20 +44335,40 @@ oa_env_check_call_call_relational_fact_1 (oa_env &env,
   identity = env.alias_find (identity);
 
   oa_unprovable_reason reason = OA_UNPROVABLE_NO_FACT;
-  oa_call_call_relational_fact fact;
-  bool have_fact = env.call_call_relational_get (identity, substituted_lhs_callee,
-						  &fact);
-  if (have_fact)
+  tree rhs_identity = NULL_TREE;
+  {
+    tree rhs_stripped = oa_strip_conversion_call (substituted_rhs_receiver);
+    if (oa_object_identity_decl (rhs_stripped, &rhs_identity)
+	|| oa_field_slot_identity (rhs_stripped, env, &rhs_identity)
+	|| oa_array_slot_identity (rhs_stripped, env, &rhs_identity)
+	|| oa_field_object_identity (rhs_stripped, env, &rhs_identity))
+      rhs_identity = env.alias_find (rhs_identity);
+    else
+      rhs_identity = NULL_TREE;
+  }
+  for (int side = 0; side < 2; ++side)
     {
+      tree from_id = side ? rhs_identity : identity;
+      tree from_callee = side ? substituted_rhs_callee : substituted_lhs_callee;
+      tree to_recv = side ? substituted_lhs_receiver : substituted_rhs_receiver;
+      tree to_callee = side ? substituted_lhs_callee : substituted_rhs_callee;
+      tree_code need = side ? swap_tree_comparison (required_code) : required_code;
+      oa_call_call_relational_fact fact;
+      if (!from_id
+	  || !env.call_call_relational_get (from_id, from_callee, &fact))
+	continue;
       bool same_accessor
-	= fact.rhs_callee == substituted_rhs_callee
+	= fact.rhs_callee == to_callee
 	  && (oa_strip_to_receiver_identity (fact.rhs_receiver)
-	      == oa_strip_to_receiver_identity (substituted_rhs_receiver));
+	      == oa_strip_to_receiver_identity (to_recv));
       if (!same_accessor)
-	reason = OA_UNPROVABLE_WRONG_IDENTITY;
+	{
+	  if (reason == OA_UNPROVABLE_NO_FACT)
+	    reason = OA_UNPROVABLE_WRONG_IDENTITY;
+	}
       else if (require_conveyor && !fact.conveyor_established)
 	reason = OA_UNPROVABLE_WEAKER_PROVENANCE;
-      else if (oa_relational_code_implies (fact.code, required_code))
+      else if (oa_relational_code_implies (fact.code, need))
 	return OA_PROVEN_TRUE;
       else
 	reason = OA_UNPROVABLE_RANGE_PARTIAL;

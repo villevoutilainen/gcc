@@ -782,6 +782,7 @@ extern bool oa_match_result_call_relation
    LT_EXPR) is strong enough to satisfy a required comparison of code
    REQUIRED (e.g. an established '<' satisfies a required '<=').  */
 extern bool oa_relational_code_implies (tree_code established, tree_code required);
+extern tree_code oa_relational_code_join (tree_code a, tree_code b);
 
 /* Does "A CODE B" hold, where A and B are both ordinary compile-time
    INTEGER_CST literals -- plain constant folding, not resolving any
