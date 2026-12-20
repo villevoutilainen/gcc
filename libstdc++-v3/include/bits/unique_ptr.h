@@ -196,7 +196,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       }
 
       _GLIBCXX23_CONSTEXPR
-      pointer&   _M_ptr() noexcept
+      pointer&   _M_ptr() noexcept _GLIBCXX_CONVEYOR_AUTO
 #if defined(_GLIBCXX_CONVEYOR_ASSERTIONS) && defined(__cpp_contract_control_objects)
       pre<std::contracts::never_proven_conveyor_v>(std::is_object_address (this))
       post<std::contracts::never_proven_conveyor_v>
@@ -207,7 +207,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       pointer    _M_ptr() const noexcept
       { _GLIBCXX_CONVEYOR_TRUST_THIS; return std::get<0>(_M_t); }
       _GLIBCXX23_CONSTEXPR
-      _Dp&       _M_deleter() noexcept
+      _Dp&       _M_deleter() noexcept _GLIBCXX_CONVEYOR_AUTO
 #if defined(_GLIBCXX_CONVEYOR_ASSERTIONS) && defined(__cpp_contract_control_objects)
       pre<std::contracts::never_proven_conveyor_v>(std::is_object_address (this))
       post<std::contracts::never_proven_conveyor_v>
@@ -246,12 +246,9 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       _GLIBCXX23_CONSTEXPR
       void
       swap(__uniq_ptr_impl& __rhs) noexcept
+      _GLIBCXX_CONVEYOR_AUTO
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__rhs)
       {
-#if defined(_GLIBCXX_CONVEYOR_ASSERTIONS) && defined(__cpp_contract_control_objects)
-	contract_assert<std::contracts::never_proven_conveyor_v>
-	  (std::is_object_address (this)
-	   && std::is_object_address (__builtin_addressof (__rhs)));
-#endif
 	using std::swap;
 	swap(this->_M_ptr(), __rhs._M_ptr());
 	swap(this->_M_deleter(), __rhs._M_deleter());
@@ -592,6 +589,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       _GLIBCXX23_CONSTEXPR
       void
       swap(unique_ptr& __u) noexcept
+      _GLIBCXX_CONVEYOR_AUTO
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__u)
       {
 	static_assert(__is_swappable<_Dp>::value, "deleter must be swappable");
 	_M_t.swap(__u._M_t);
@@ -896,6 +895,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       _GLIBCXX23_CONSTEXPR
       void
       swap(unique_ptr& __u) noexcept
+      _GLIBCXX_CONVEYOR_AUTO
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__u)
       {
 	static_assert(__is_swappable<_Dp>::value, "deleter must be swappable");
 	_M_t.swap(__u._M_t);
@@ -927,6 +928,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 #endif
     swap(unique_ptr<_Tp, _Dp>& __x,
 	 unique_ptr<_Tp, _Dp>& __y) noexcept
+    _GLIBCXX_CONVEYOR_AUTO
+    _GLIBCXX_CONVEYOR_TRUST_PRE(__x) _GLIBCXX_CONVEYOR_TRUST_PRE(__y)
     { __x.swap(__y); }
 
 #if __cplusplus > 201402L || !defined(__STRICT_ANSI__) // c++1z or gnu++11

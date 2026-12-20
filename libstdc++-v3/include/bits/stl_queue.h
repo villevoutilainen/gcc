@@ -378,6 +378,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 #else
       noexcept(__is_nothrow_swappable<_Tp>::value)
 #endif
+      _GLIBCXX_CONVEYOR_AUTO
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__q)
       {
 	using std::swap;
 	swap(c, __q.c);
@@ -510,6 +512,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 #endif
     swap(queue<_Tp, _Seq>& __x, queue<_Tp, _Seq>& __y)
     noexcept(noexcept(__x.swap(__y)))
+    _GLIBCXX_CONVEYOR_AUTO
+    _GLIBCXX_CONVEYOR_TRUST_PRE(__x) _GLIBCXX_CONVEYOR_TRUST_PRE(__y)
     { __x.swap(__y); }
 
   template<typename _Tp, typename _Seq, typename _Alloc>
@@ -944,6 +948,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 #endif
 		 __is_nothrow_swappable<_Compare>
 	       >::value)
+      _GLIBCXX_CONVEYOR_AUTO
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__pq)
       {
 	using std::swap;
 	swap(c, __pq.c);
@@ -1013,6 +1019,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
     swap(priority_queue<_Tp, _Sequence, _Compare>& __x,
 	 priority_queue<_Tp, _Sequence, _Compare>& __y)
     noexcept(noexcept(__x.swap(__y)))
+    _GLIBCXX_CONVEYOR_AUTO
+    _GLIBCXX_CONVEYOR_TRUST_PRE(__x) _GLIBCXX_CONVEYOR_TRUST_PRE(__y)
     { __x.swap(__y); }
 
   template<typename _Tp, typename _Sequence, typename _Compare,

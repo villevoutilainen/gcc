@@ -1598,6 +1598,8 @@ namespace __fwdlist
        */
       void
       swap(forward_list& __list) noexcept
+      _GLIBCXX_CONVEYOR_AUTO
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__list)
       {
 	std::swap(this->_M_impl._M_head._M_next,
 		  __list._M_impl._M_head._M_next);
@@ -2081,6 +2083,8 @@ namespace __fwdlist
     swap(forward_list<_Tp, _Alloc>& __lx,
 	 forward_list<_Tp, _Alloc>& __ly)
     noexcept(noexcept(__lx.swap(__ly)))
+    _GLIBCXX_CONVEYOR_AUTO
+    _GLIBCXX_CONVEYOR_TRUST_PRE(__lx) _GLIBCXX_CONVEYOR_TRUST_PRE(__ly)
     { __lx.swap(__ly); }
 
 _GLIBCXX_END_NAMESPACE_CONTAINER

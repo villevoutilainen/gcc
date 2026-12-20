@@ -119,7 +119,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 
   template<size_t __i, typename... _Elements>
     constexpr __tuple_element_t<__i, tuple<_Elements...>>&
-    get(tuple<_Elements...>& __t) noexcept
+    get(tuple<_Elements...>& __t) noexcept _GLIBCXX_CONVEYOR_AUTO
+    _GLIBCXX_CONVEYOR_TRUST_PRE(__t)
 #if defined(_GLIBCXX_CONVEYOR_ASSERTIONS) && defined(__cpp_contract_control_objects)
     // D4324/P2680: the return is always a subobject of __t itself, never
     // a reference to anything else -- exactly as valid an object
@@ -138,7 +139,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 
   template<size_t __i, typename... _Elements>
     constexpr const __tuple_element_t<__i, tuple<_Elements...>>&
-    get(const tuple<_Elements...>& __t) noexcept
+    get(const tuple<_Elements...>& __t) noexcept _GLIBCXX_CONVEYOR_AUTO
+    _GLIBCXX_CONVEYOR_TRUST_PRE(__t)
 #if defined(_GLIBCXX_CONVEYOR_ASSERTIONS) && defined(__cpp_contract_control_objects)
     // See the non-const overload's own identical comment above.
     post<std::contracts::never_proven_conveyor_v>
@@ -357,6 +359,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       swap(pair& __p)
       noexcept(__and_<__is_nothrow_swappable<_T1>,
 		      __is_nothrow_swappable<_T2>>::value)
+      _GLIBCXX_CONVEYOR_AUTO
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__p)
       {
 	using std::swap;
 	swap(first, __p.first);
@@ -375,6 +379,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       noexcept(__and_v<__is_nothrow_swappable<const _T1>,
 		       __is_nothrow_swappable<const _T2>>)
       requires is_swappable_v<const _T1> && is_swappable_v<const _T2>
+      _GLIBCXX_CONVEYOR_AUTO
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__p)
       {
 	using std::swap;
 	swap(first, __p.first);
@@ -1156,6 +1162,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 #endif
     swap(pair<_T1, _T2>& __x, pair<_T1, _T2>& __y)
     noexcept(noexcept(__x.swap(__y)))
+    _GLIBCXX_CONVEYOR_AUTO
+    _GLIBCXX_CONVEYOR_TRUST_PRE(__x) _GLIBCXX_CONVEYOR_TRUST_PRE(__y)
     { __x.swap(__y); }
 
 #if __glibcxx_ranges_zip // >= C++23
@@ -1164,6 +1172,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
     constexpr void
     swap(const pair<_T1, _T2>& __x, const pair<_T1, _T2>& __y)
     noexcept(noexcept(__x.swap(__y)))
+    _GLIBCXX_CONVEYOR_AUTO
+    _GLIBCXX_CONVEYOR_TRUST_PRE(__x) _GLIBCXX_CONVEYOR_TRUST_PRE(__y)
     { __x.swap(__y); }
 #endif // C++23
 

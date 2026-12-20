@@ -693,6 +693,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
   template<typename _Tp>
     inline void
     swap(shared_ptr<_Tp>& __a, shared_ptr<_Tp>& __b) noexcept
+    _GLIBCXX_CONVEYOR_AUTO
+    _GLIBCXX_CONVEYOR_TRUST_PRE(__a) _GLIBCXX_CONVEYOR_TRUST_PRE(__b)
     { __a.swap(__b); }
 
   // 20.7.2.2.9 shared_ptr casts.
@@ -889,6 +891,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
   template<typename _Tp>
     inline void
     swap(weak_ptr<_Tp>& __a, weak_ptr<_Tp>& __b) noexcept
+    _GLIBCXX_CONVEYOR_AUTO
+    _GLIBCXX_CONVEYOR_TRUST_PRE(__a) _GLIBCXX_CONVEYOR_TRUST_PRE(__b)
     { __a.swap(__b); }
 
 

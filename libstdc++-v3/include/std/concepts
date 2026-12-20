@@ -223,6 +223,9 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 	  constexpr void
 	  operator()(_Tp&& __t, _Up&& __u) const
 	  noexcept(_S_noexcept<_Tp, _Up>())
+	  _GLIBCXX_CONVEYOR_AUTO
+	  _GLIBCXX_CONVEYOR_TRUST_PRE_THIS
+	  _GLIBCXX_CONVEYOR_TRUST_PRE(__t) _GLIBCXX_CONVEYOR_TRUST_PRE(__u)
 	  {
 	    if constexpr (__adl_swap<_Tp, _Up>)
 	      swap(static_cast<_Tp&&>(__t), static_cast<_Up&&>(__u));
@@ -241,6 +244,9 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 	  constexpr void
 	  operator()(_Tp (&__e1)[_Num], _Up (&__e2)[_Num]) const
 	  noexcept(noexcept(std::declval<const _Swap&>()(*__e1, *__e2)))
+	  _GLIBCXX_CONVEYOR_AUTO
+	  _GLIBCXX_CONVEYOR_TRUST_PRE_THIS
+	  _GLIBCXX_CONVEYOR_TRUST_PRE(__e1) _GLIBCXX_CONVEYOR_TRUST_PRE(__e2)
 	  {
 	    for (size_t __n = 0; __n < _Num; ++__n)
 	      (*this)(__e1[__n], __e2[__n]);

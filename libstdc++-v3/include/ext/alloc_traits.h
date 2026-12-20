@@ -101,6 +101,8 @@ template<typename _Alloc, typename = typename _Alloc::value_type>
 
     [[__gnu__::__always_inline__]]
     static _GLIBCXX14_CONSTEXPR void _S_on_swap(_Alloc& __a, _Alloc& __b)
+    _GLIBCXX_CONVEYOR_AUTO
+    _GLIBCXX_CONVEYOR_TRUST_PRE(__a) _GLIBCXX_CONVEYOR_TRUST_PRE(__b)
     { std::__alloc_on_swap(__a, __b); }
 
     [[__gnu__::__always_inline__]]

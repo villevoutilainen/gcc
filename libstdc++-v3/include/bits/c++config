@@ -958,10 +958,14 @@ namespace std
 // the object, where no statement can come first: a never_proven
 // precondition, which likewise asks nothing of the constructor's callers.
 #if defined(_GLIBCXX_CONVEYOR_ASSERTIONS) && defined(__cpp_contract_control_objects)
+# define _GLIBCXX_CONVEYOR_TRUST_PRE_THIS \
+    pre<std::contracts::never_proven_conveyor_v> \
+      (std::is_object_address (this))
 # define _GLIBCXX_CONVEYOR_TRUST_PRE(_Obj) \
     pre<std::contracts::never_proven_conveyor_v> \
       (std::is_object_address (__builtin_addressof (_Obj)))
 #else
+# define _GLIBCXX_CONVEYOR_TRUST_PRE_THIS
 # define _GLIBCXX_CONVEYOR_TRUST_PRE(_Obj)
 #endif
 

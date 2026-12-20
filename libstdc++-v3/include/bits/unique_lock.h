@@ -207,6 +207,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 
       void
       swap(unique_lock& __u) noexcept
+      _GLIBCXX_CONVEYOR_AUTO
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__u)
       {
 	std::swap(_M_device, __u._M_device);
 	std::swap(_M_owns, __u._M_owns);
@@ -244,6 +246,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
   template<typename _Mutex>
     inline void
     swap(unique_lock<_Mutex>& __x, unique_lock<_Mutex>& __y) noexcept
+    _GLIBCXX_CONVEYOR_AUTO
+    _GLIBCXX_CONVEYOR_TRUST_PRE(__x) _GLIBCXX_CONVEYOR_TRUST_PRE(__y)
     { __x.swap(__y); }
 
 _GLIBCXX_END_NAMESPACE_VERSION

@@ -352,6 +352,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 #else
       noexcept(__is_nothrow_swappable<_Tp>::value)
 #endif
+      _GLIBCXX_CONVEYOR_AUTO
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__s)
       {
 	using std::swap;
 	swap(c, __s.c);
@@ -485,6 +487,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 #endif
     swap(stack<_Tp, _Seq>& __x, stack<_Tp, _Seq>& __y)
     noexcept(noexcept(__x.swap(__y)))
+    _GLIBCXX_CONVEYOR_AUTO
+    _GLIBCXX_CONVEYOR_TRUST_PRE(__x) _GLIBCXX_CONVEYOR_TRUST_PRE(__y)
     { __x.swap(__y); }
 
   template<typename _Tp, typename _Seq, typename _Alloc>

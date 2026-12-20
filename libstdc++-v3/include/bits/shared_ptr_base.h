@@ -1149,6 +1149,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 
       void
       _M_swap(__shared_count& __r) noexcept
+      _GLIBCXX_CONVEYOR_AUTO
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__r)
       {
 	_Sp_counted_base<_Lp>* __tmp = __r._M_pi;
 	__r._M_pi = _M_pi;
@@ -1266,6 +1268,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 
       void
       _M_swap(__weak_count& __r) noexcept
+      _GLIBCXX_CONVEYOR_AUTO
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__r)
       {
 	_Sp_counted_base<_Lp>* __tmp = __r._M_pi;
 	__r._M_pi = _M_pi;
@@ -1770,12 +1774,9 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       /// Exchange both the owned pointer and the stored pointer.
       void
       swap(__shared_ptr<_Tp, _Lp>& __other) noexcept
+      _GLIBCXX_CONVEYOR_AUTO
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__other)
       {
-#if defined(_GLIBCXX_CONVEYOR_ASSERTIONS) && defined(__cpp_contract_control_objects)
-	contract_assert<std::contracts::never_proven_conveyor_v>
-	  (std::is_object_address (this)
-	   && std::is_object_address (__builtin_addressof (__other)));
-#endif
 	std::swap(_M_ptr, __other._M_ptr);
 	_M_refcount._M_swap(__other._M_refcount);
       }
@@ -2025,6 +2026,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
   template<typename _Tp, _Lock_policy _Lp>
     inline void
     swap(__shared_ptr<_Tp, _Lp>& __a, __shared_ptr<_Tp, _Lp>& __b) noexcept
+    _GLIBCXX_CONVEYOR_AUTO
+    _GLIBCXX_CONVEYOR_TRUST_PRE(__a) _GLIBCXX_CONVEYOR_TRUST_PRE(__b)
     { __a.swap(__b); }
 
   // 20.7.2.2.9 shared_ptr casts
@@ -2263,12 +2266,9 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 
       void
       swap(__weak_ptr& __s) noexcept
+      _GLIBCXX_CONVEYOR_AUTO
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__s)
       {
-#if defined(_GLIBCXX_CONVEYOR_ASSERTIONS) && defined(__cpp_contract_control_objects)
-	contract_assert<std::contracts::never_proven_conveyor_v>
-	  (std::is_object_address (this)
-	   && std::is_object_address (__builtin_addressof (__s)));
-#endif
 	std::swap(_M_ptr, __s._M_ptr);
 	_M_refcount._M_swap(__s._M_refcount);
       }
@@ -2301,6 +2301,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
   template<typename _Tp, _Lock_policy _Lp>
     inline void
     swap(__weak_ptr<_Tp, _Lp>& __a, __weak_ptr<_Tp, _Lp>& __b) noexcept
+    _GLIBCXX_CONVEYOR_AUTO
+    _GLIBCXX_CONVEYOR_TRUST_PRE(__a) _GLIBCXX_CONVEYOR_TRUST_PRE(__b)
     { __a.swap(__b); }
 
 #pragma GCC diagnostic push

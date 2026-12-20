@@ -663,12 +663,12 @@ _GLIBCXX_END_INLINE_ABI_NAMESPACE(_V2)
   template<typename _Tp, size_t _Nm>
     _GLIBCXX20_CONSTEXPR
     inline void
-    swap(_Tp& __a, _Tp& __b);
+    swap(_Tp& __a, _Tp& __b) _GLIBCXX_CONVEYOR_AUTO;
 
   template<typename _Tp, size_t _Nm>
     _GLIBCXX20_CONSTEXPR
     inline void
-    swap(_Tp (&__a)[_Nm], _Tp (&__b)[_Nm]);
+    swap(_Tp (&__a)[_Nm], _Tp (&__b)[_Nm]) _GLIBCXX_CONVEYOR_AUTO;
 #endif
 
   template<typename _FIter1, typename _FIter2>

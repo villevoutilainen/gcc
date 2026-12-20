@@ -301,9 +301,11 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
     swap(_Tp& __a, _Tp& __b)
     _GLIBCXX_NOEXCEPT_IF(__and_<is_nothrow_move_constructible<_Tp>,
 				is_nothrow_move_assignable<_Tp>>::value)
+    _GLIBCXX_CONVEYOR_AUTO
+#if __glibcxx_concepts // >= C++20
+    _GLIBCXX_CONVEYOR_TRUST_PRE(__a) _GLIBCXX_CONVEYOR_TRUST_PRE(__b)
+#endif
     {
-_GLIBCXX_CONVEYOR_TRUST(__a);
-_GLIBCXX_CONVEYOR_TRUST(__b);
 #if __cplusplus < 201103L
       // concept requirements
       __glibcxx_function_requires(_SGIAssignableConcept<_Tp>)
@@ -328,6 +330,10 @@ _GLIBCXX_CONVEYOR_TRUST(__b);
 #endif
     swap(_Tp (&__a)[_Nm], _Tp (&__b)[_Nm])
     _GLIBCXX_NOEXCEPT_IF(__is_nothrow_swappable<_Tp>::value)
+    _GLIBCXX_CONVEYOR_AUTO
+#if __glibcxx_concepts // >= C++20
+    _GLIBCXX_CONVEYOR_TRUST_PRE(__a) _GLIBCXX_CONVEYOR_TRUST_PRE(__b)
+#endif
     {
       for (size_t __n = 0; __n < _Nm; ++__n)
 	swap(__a[__n], __b[__n]);

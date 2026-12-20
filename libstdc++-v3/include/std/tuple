@@ -146,10 +146,14 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 	: _M_head_impl(std::forward<_UHead>(__uhead), *__a._M_a) { }
 
       static constexpr _Head&
-      _M_head(_Head_base& __b) noexcept { return __b._M_head_impl; }
+      _M_head(_Head_base& __b) noexcept
+      _GLIBCXX_CONVEYOR_AUTO _GLIBCXX_CONVEYOR_TRUST_PRE(__b)
+      { return __b._M_head_impl; }
 
       static constexpr const _Head&
-      _M_head(const _Head_base& __b) noexcept { return __b._M_head_impl; }
+      _M_head(const _Head_base& __b) noexcept
+      _GLIBCXX_CONVEYOR_AUTO _GLIBCXX_CONVEYOR_TRUST_PRE(__b)
+      { return __b._M_head_impl; }
 
       [[__no_unique_address__]] _Head _M_head_impl;
     };
@@ -203,10 +207,14 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 	: _M_head_impl(std::forward<_UHead>(__uhead), *__a._M_a) { }
 
       static constexpr _Head&
-      _M_head(_Head_base& __b) noexcept { return __b._M_head_impl; }
+      _M_head(_Head_base& __b) noexcept
+      _GLIBCXX_CONVEYOR_AUTO _GLIBCXX_CONVEYOR_TRUST_PRE(__b)
+      { return __b._M_head_impl; }
 
       static constexpr const _Head&
-      _M_head(const _Head_base& __b) noexcept { return __b._M_head_impl; }
+      _M_head(const _Head_base& __b) noexcept
+      _GLIBCXX_CONVEYOR_AUTO _GLIBCXX_CONVEYOR_TRUST_PRE(__b)
+      { return __b._M_head_impl; }
 
       _Head _M_head_impl;
     };
@@ -251,16 +259,24 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       typedef _Head_base<_Idx, _Head> _Base;
 
       static constexpr _Head&
-      _M_head(_Tuple_impl& __t) noexcept { return _Base::_M_head(__t); }
+      _M_head(_Tuple_impl& __t) noexcept
+      _GLIBCXX_CONVEYOR_AUTO _GLIBCXX_CONVEYOR_TRUST_PRE(__t)
+      { return _Base::_M_head(__t); }
 
       static constexpr const _Head&
-      _M_head(const _Tuple_impl& __t) noexcept { return _Base::_M_head(__t); }
+      _M_head(const _Tuple_impl& __t) noexcept
+      _GLIBCXX_CONVEYOR_AUTO _GLIBCXX_CONVEYOR_TRUST_PRE(__t)
+      { return _Base::_M_head(__t); }
 
       static constexpr _Inherited&
-      _M_tail(_Tuple_impl& __t) noexcept { return __t; }
+      _M_tail(_Tuple_impl& __t) noexcept
+      _GLIBCXX_CONVEYOR_AUTO _GLIBCXX_CONVEYOR_TRUST_PRE(__t)
+      { return __t; }
 
       static constexpr const _Inherited&
-      _M_tail(const _Tuple_impl& __t) noexcept { return __t; }
+      _M_tail(const _Tuple_impl& __t) noexcept
+      _GLIBCXX_CONVEYOR_AUTO _GLIBCXX_CONVEYOR_TRUST_PRE(__t)
+      { return __t; }
 
       constexpr _Tuple_impl()
       : _Inherited(), _Base() { }
@@ -487,6 +503,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       _GLIBCXX20_CONSTEXPR
       void
       _M_swap(_Tuple_impl& __in)
+      _GLIBCXX_CONVEYOR_AUTO
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__in)
       {
 	using std::swap;
 	swap(_M_head(*this), _M_head(__in));
@@ -496,6 +514,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 #if __cpp_lib_ranges_zip // >= C++23
       constexpr void
       _M_swap(const _Tuple_impl& __in) const
+      _GLIBCXX_CONVEYOR_AUTO
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__in)
       {
 	using std::swap;
 	swap(_M_head(*this), _M_head(__in));
@@ -516,10 +536,14 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       typedef _Head_base<_Idx, _Head> _Base;
 
       static constexpr _Head&
-      _M_head(_Tuple_impl& __t) noexcept { return _Base::_M_head(__t); }
+      _M_head(_Tuple_impl& __t) noexcept
+      _GLIBCXX_CONVEYOR_AUTO _GLIBCXX_CONVEYOR_TRUST_PRE(__t)
+      { return _Base::_M_head(__t); }
 
       static constexpr const _Head&
-      _M_head(const _Tuple_impl& __t) noexcept { return _Base::_M_head(__t); }
+      _M_head(const _Tuple_impl& __t) noexcept
+      _GLIBCXX_CONVEYOR_AUTO _GLIBCXX_CONVEYOR_TRUST_PRE(__t)
+      { return _Base::_M_head(__t); }
 
       constexpr
       _Tuple_impl()
@@ -715,6 +739,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       _GLIBCXX20_CONSTEXPR
       void
       _M_swap(_Tuple_impl& __in)
+      _GLIBCXX_CONVEYOR_AUTO
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__in)
       {
 	using std::swap;
 	swap(_M_head(*this), _M_head(__in));
@@ -723,6 +749,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 #if __cpp_lib_ranges_zip // >= C++23
       constexpr void
       _M_swap(const _Tuple_impl& __in) const
+      _GLIBCXX_CONVEYOR_AUTO
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__in)
       {
 	using std::swap;
 	swap(_M_head(*this), _M_head(__in));
@@ -1923,6 +1951,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       void
       swap(tuple& __in)
       noexcept(__and_<__is_nothrow_swappable<_Elements>...>::value)
+      _GLIBCXX_CONVEYOR_AUTO
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__in)
       { _Inherited::_M_swap(__in); }
 
 #if __cpp_lib_ranges_zip // >= C++23
@@ -1936,6 +1966,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       swap(const tuple& __in) const
       noexcept(__and_v<__is_nothrow_swappable<const _Elements>...>)
       requires (is_swappable_v<const _Elements> && ...)
+      _GLIBCXX_CONVEYOR_AUTO
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__in)
       { _Inherited::_M_swap(__in); }
 #endif // C++23
     };
@@ -1969,7 +2001,10 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       tuple& operator=(const tuple&) = default;
 
       _GLIBCXX20_CONSTEXPR
-      void swap(tuple&) noexcept { /* no-op */ }
+      void swap(tuple& __in) noexcept
+      _GLIBCXX_CONVEYOR
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__in)
+      { /* no-op */ }
 
 #if __cpp_lib_ranges_zip // >= C++23
       template<same_as<tuple> _Tuple = tuple>
@@ -1977,7 +2012,9 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       operator=(const _Tuple&) const noexcept
       { return *this; }
 
-      constexpr void swap(const tuple&) const noexcept
+      constexpr void swap(const tuple& __in) const noexcept
+      _GLIBCXX_CONVEYOR
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__in)
       { /* no-op */ }
 #endif
 
@@ -2425,6 +2462,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       swap(tuple& __in)
       noexcept(__and_<__is_nothrow_swappable<_T1>,
 		      __is_nothrow_swappable<_T2>>::value)
+      _GLIBCXX_CONVEYOR_AUTO
+      _GLIBCXX_CONVEYOR_TRUST_PRE_THIS _GLIBCXX_CONVEYOR_TRUST_PRE(__in)
       { _Inherited::_M_swap(__in); }
     };
 #endif // concepts && conditional_explicit
@@ -2457,11 +2496,13 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
   template<size_t __i, typename _Head, typename... _Tail>
     constexpr _Head&
     __get_helper(_Tuple_impl<__i, _Head, _Tail...>& __t) noexcept
+    _GLIBCXX_CONVEYOR_AUTO _GLIBCXX_CONVEYOR_TRUST_PRE(__t)
     { return _Tuple_impl<__i, _Head, _Tail...>::_M_head(__t); }
 
   template<size_t __i, typename _Head, typename... _Tail>
     constexpr const _Head&
     __get_helper(const _Tuple_impl<__i, _Head, _Tail...>& __t) noexcept
+    _GLIBCXX_CONVEYOR_AUTO _GLIBCXX_CONVEYOR_TRUST_PRE(__t)
     { return _Tuple_impl<__i, _Head, _Tail...>::_M_head(__t); }
 
   // Deleted overload to improve diagnostics for invalid indices
@@ -2472,13 +2513,13 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
   /// Return a reference to the ith element of a tuple.
   template<size_t __i, typename... _Elements>
     constexpr __tuple_element_t<__i, tuple<_Elements...>>&
-    get(tuple<_Elements...>& __t) noexcept
+    get(tuple<_Elements...>& __t) noexcept _GLIBCXX_CONVEYOR_AUTO
     { return std::__get_helper<__i>(__t); }
 
   /// Return a const reference to the ith element of a const tuple.
   template<size_t __i, typename... _Elements>
     constexpr const __tuple_element_t<__i, tuple<_Elements...>>&
-    get(const tuple<_Elements...>& __t) noexcept
+    get(const tuple<_Elements...>& __t) noexcept _GLIBCXX_CONVEYOR_AUTO
     { return std::__get_helper<__i>(__t); }
 
   /// Return an rvalue reference to the ith element of a tuple rvalue.
@@ -2871,6 +2912,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 #endif
     swap(tuple<_Elements...>& __x, tuple<_Elements...>& __y)
     noexcept(noexcept(__x.swap(__y)))
+    _GLIBCXX_CONVEYOR_AUTO
+    _GLIBCXX_CONVEYOR_TRUST_PRE(__x) _GLIBCXX_CONVEYOR_TRUST_PRE(__y)
     { __x.swap(__y); }
 
 #if __cpp_lib_ranges_zip // >= C++23
@@ -2880,6 +2923,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
     constexpr void
     swap(const tuple<_Elements...>& __x, const tuple<_Elements...>& __y)
     noexcept(noexcept(__x.swap(__y)))
+    _GLIBCXX_CONVEYOR_AUTO
+    _GLIBCXX_CONVEYOR_TRUST_PRE(__x) _GLIBCXX_CONVEYOR_TRUST_PRE(__y)
     { __x.swap(__y); }
 #endif // C++23
 

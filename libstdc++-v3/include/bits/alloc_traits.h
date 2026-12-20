@@ -937,6 +937,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
     [[__gnu__::__always_inline__]]
     _GLIBCXX14_CONSTEXPR inline void
     __alloc_on_swap(_Alloc& __one, _Alloc& __two)
+    _GLIBCXX_CONVEYOR_AUTO
+    _GLIBCXX_CONVEYOR_TRUST_PRE(__one) _GLIBCXX_CONVEYOR_TRUST_PRE(__two)
     {
       using __traits = allocator_traits<_Alloc>;
       using __pocs = typename __traits::propagate_on_container_swap::type;

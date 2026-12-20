@@ -3298,6 +3298,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 
       friend constexpr void
       swap(mdspan& __x, mdspan& __y) noexcept
+      _GLIBCXX_CONVEYOR_AUTO
+      _GLIBCXX_CONVEYOR_TRUST_PRE(__x) _GLIBCXX_CONVEYOR_TRUST_PRE(__y)
       {
 	using std::swap;
 	swap(__x._M_mapping, __y._M_mapping);
