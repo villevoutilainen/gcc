@@ -5906,6 +5906,15 @@ handle_ref_to_uninit_attribute (tree *node, tree name, tree, int,
       *no_add_attrs = true;
       return NULL_TREE;
     }
+  if (TREE_CODE (*node) == PARM_DECL
+      && lookup_attribute ("must_init", DECL_ATTRIBUTES (*node)))
+    {
+      error_at (input_location,
+		"%<[[must_init]]%> and %<[[ref_to_uninit]]%> cannot both "
+		"appertain to the same parameter");
+      *no_add_attrs = true;
+      return NULL_TREE;
+    }
   /* P4222 S5.6: same union restriction as [[uninit]] itself -- see
      that attribute's own handler comment and ip_field_in_union_p's
      own comment for why current_class_type, not DECL_CONTEXT, is
@@ -5953,6 +5962,14 @@ handle_must_init_attribute (tree *node, tree name, tree, int,
       error_at (input_location,
 		"%qE only supported on a pointer- or reference-typed "
 		"parameter", name);
+      *no_add_attrs = true;
+      return NULL_TREE;
+    }
+  if (lookup_attribute ("ref_to_uninit", DECL_ATTRIBUTES (*node)))
+    {
+      error_at (input_location,
+		"%<[[must_init]]%> and %<[[ref_to_uninit]]%> cannot both "
+		"appertain to the same parameter");
       *no_add_attrs = true;
     }
   return NULL_TREE;
