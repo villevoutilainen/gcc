@@ -990,6 +990,13 @@ profiles_owning_ptr_p (tree exp)
     exp = TREE_OPERAND (exp, 1);
   if (!DECL_P (exp))
     return false;
+  if (TREE_CODE (exp) == FUNCTION_DECL)
+    {
+      if (TREE_CODE (TREE_TYPE (TREE_TYPE (exp))) != POINTER_TYPE)
+	return false;
+    }
+  else if (TREE_CODE (TREE_TYPE (exp)) != POINTER_TYPE)
+    return false;
   return lookup_attribute ("owning_ptr", DECL_ATTRIBUTES (exp)) != NULL_TREE
 	 || lookup_attribute ("owner", DECL_ATTRIBUTES (exp)) != NULL_TREE;
 }
@@ -1040,7 +1047,14 @@ profiles_owning_ptr_at_position_p (tree fndecl, unsigned position)
     return false;
   for (tree e = TREE_VALUE (marker); e; e = TREE_CHAIN (e))
     if (TREE_INT_CST_LOW (TREE_PURPOSE (e)) == position)
-      return true;
+      {
+	unsigned idx = 1;
+	for (tree a = TYPE_ARG_TYPES (TREE_TYPE (fndecl)); a;
+	     a = TREE_CHAIN (a), ++idx)
+	  if (idx == position)
+	    return TREE_CODE (TREE_VALUE (a)) == POINTER_TYPE;
+	return true;
+      }
   return false;
 }
 

@@ -6054,6 +6054,13 @@ handle_owning_ptr_attribute (tree *node, tree name, tree, int,
   if (TREE_CODE (*node) == FUNCTION_DECL)
     {
       tree ret_type = TREE_TYPE (TREE_TYPE (*node));
+      if (dependent_type_p (ret_type))
+	return NULL_TREE;
+      if (CLASS_TYPE_P (ret_type))
+	{
+	  *no_add_attrs = true;
+	  return NULL_TREE;
+	}
       if (TREE_CODE (ret_type) != POINTER_TYPE)
 	{
 	  error_at (input_location,
@@ -6063,9 +6070,24 @@ handle_owning_ptr_attribute (tree *node, tree name, tree, int,
 	}
       return NULL_TREE;
     }
-  if ((TREE_CODE (*node) != PARM_DECL && !VAR_P (*node)
-       && TREE_CODE (*node) != FIELD_DECL)
-      || TREE_CODE (TREE_TYPE (*node)) != POINTER_TYPE)
+  if (TREE_CODE (*node) != PARM_DECL && !VAR_P (*node)
+      && TREE_CODE (*node) != FIELD_DECL)
+    {
+      error_at (input_location,
+		"%qE only supported on a pointer-typed parameter, "
+		"variable, or non-static data member, or a function "
+		"returning one", name);
+      *no_add_attrs = true;
+      return NULL_TREE;
+    }
+  if (dependent_type_p (TREE_TYPE (*node)))
+    return NULL_TREE;
+  if (CLASS_TYPE_P (TREE_TYPE (*node)))
+    {
+      *no_add_attrs = true;
+      return NULL_TREE;
+    }
+  if (TREE_CODE (TREE_TYPE (*node)) != POINTER_TYPE)
     {
       error_at (input_location,
 		"%qE only supported on a pointer-typed parameter, "

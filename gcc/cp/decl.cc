@@ -13093,7 +13093,8 @@ grokfndecl (tree ctype,
     unsigned pos = 1;
     for (t = parms; t; t = DECL_CHAIN (t), ++pos)
       {
-	if (TREE_CODE (TREE_TYPE (t)) != POINTER_TYPE)
+	if (!dependent_type_p (TREE_TYPE (t))
+	    && TREE_CODE (TREE_TYPE (t)) != POINTER_TYPE)
 	  continue;
 	if (lookup_attribute ("owning_ptr", DECL_ATTRIBUTES (t))
 	    || lookup_attribute ("owner", DECL_ATTRIBUTES (t)))
