@@ -3088,9 +3088,337 @@ struct ip_mutation
    (constness, parameter types) is override-invariant by
    [class.virtual] itself and is trusted unconditionally either way.  */
 
+static bool
+ip_in_std_ranges_ns_p (tree ctx)
+{
+  while (ctx && TREE_CODE (ctx) == NAMESPACE_DECL
+	 && DECL_NAMESPACE_INLINE_P (ctx))
+    ctx = CP_DECL_CONTEXT (ctx);
+  if (!ctx || TREE_CODE (ctx) != NAMESPACE_DECL || !DECL_NAME (ctx)
+      || !id_equal (DECL_NAME (ctx), "ranges"))
+    return false;
+  ctx = CP_DECL_CONTEXT (ctx);
+  while (ctx && TREE_CODE (ctx) == NAMESPACE_DECL
+	 && DECL_NAMESPACE_INLINE_P (ctx))
+    ctx = CP_DECL_CONTEXT (ctx);
+  return ctx == std_node;
+}
+
+static bool
+ip_std_ranges_functor_call_p (gcall *call, const char *functor_name)
+{
+  tree fn = gimple_call_fndecl (call);
+  if (!fn || !DECL_IOBJ_MEMBER_FUNCTION_P (fn)
+      || DECL_NAME (fn) != call_op_identifier)
+    return false;
+  tree cls = DECL_CONTEXT (fn);
+  if (!cls || !CLASS_TYPE_P (cls) || !TYPE_NAME (cls)
+      || !DECL_P (TYPE_NAME (cls)) || !DECL_NAME (TYPE_NAME (cls))
+      || !id_equal (DECL_NAME (TYPE_NAME (cls)), functor_name))
+    return false;
+  return ip_in_std_ranges_ns_p (CP_TYPE_CONTEXT (cls));
+}
+
+static tree
+ip_destroy_call_target_arg (gcall *call)
+{
+  unsigned nargs = gimple_call_num_args (call);
+  if (ip_std_call_named_p (call, "destroy_at") && nargs >= 1)
+    return gimple_call_arg (call, 0);
+  if ((ip_std_call_named_p (call, "destroy")
+       || ip_std_call_named_p (call, "destroy_n"))
+      && nargs >= 2)
+    return gimple_call_arg (call, nargs == 3 ? 1 : 0);
+  if (nargs >= 2
+      && (ip_std_ranges_functor_call_p (call, "__destroy_at_fn")
+	  || ip_std_ranges_functor_call_p (call, "__destroy_fn")
+	  || ip_std_ranges_functor_call_p (call, "__destroy_n_fn")))
+    return gimple_call_arg (call, 1);
+  return NULL_TREE;
+}
+
+static tree
+ip_construct_at_target_arg (gcall *call)
+{
+  unsigned nargs = gimple_call_num_args (call);
+  if (ip_std_call_named_p (call, "construct_at") && nargs >= 1)
+    return gimple_call_arg (call, 0);
+  if (nargs >= 2 && ip_std_ranges_functor_call_p (call, "__construct_at_fn"))
+    return gimple_call_arg (call, 1);
+  return NULL_TREE;
+}
+
+static tree
+ip_destroy_base_decl (tree expr, gimple *point, int depth = 0)
+{
+  if (!expr || depth > 10)
+    return NULL_TREE;
+  STRIP_NOPS (expr);
+  if (TREE_CODE (expr) == POINTER_PLUS_EXPR)
+    return ip_destroy_base_decl (TREE_OPERAND (expr, 0), point, depth + 1);
+  if (TREE_CODE (expr) == ADDR_EXPR)
+    {
+      tree root = TREE_OPERAND (expr, 0);
+      while (TREE_CODE (root) == COMPONENT_REF
+	     || TREE_CODE (root) == ARRAY_REF
+	     || TREE_CODE (root) == BIT_FIELD_REF
+	     || TREE_CODE (root) == VIEW_CONVERT_EXPR)
+	root = TREE_OPERAND (root, 0);
+      if (VAR_P (root) || TREE_CODE (root) == PARM_DECL)
+	return root;
+      if (TREE_CODE (root) == MEM_REF || TREE_CODE (root) == INDIRECT_REF)
+	return ip_destroy_base_decl (TREE_OPERAND (root, 0), point, depth + 1);
+      return NULL_TREE;
+    }
+  if (TREE_CODE (expr) == SSA_NAME)
+    {
+      if (SSA_NAME_IS_DEFAULT_DEF (expr))
+	{
+	  tree v = SSA_NAME_VAR (expr);
+	  return (v && (VAR_P (v) || TREE_CODE (v) == PARM_DECL))
+		 ? v : NULL_TREE;
+	}
+      gimple *def = SSA_NAME_DEF_STMT (expr);
+      if (is_gimple_assign (def))
+	{
+	  tree_code code = gimple_assign_rhs_code (def);
+	  if (gimple_assign_single_p (def) || code == POINTER_PLUS_EXPR
+	      || CONVERT_EXPR_CODE_P (code))
+	    if (tree b = ip_destroy_base_decl (gimple_assign_rhs1 (def), def,
+					       depth + 1))
+	      return b;
+	}
+      else if (gcall *call = dyn_cast<gcall *> (def))
+	{
+	  tree fn = gimple_call_fndecl (call);
+	  if (fn && DECL_IOBJ_MEMBER_FUNCTION_P (fn)
+	      && !DECL_CONSTRUCTOR_P (fn)
+	      && gimple_call_num_args (call) >= 1)
+	    if (tree b = ip_destroy_base_decl (gimple_call_arg (call, 0), call,
+					       depth + 1))
+	      return b;
+	}
+      tree v = SSA_NAME_VAR (expr);
+      return (v && (VAR_P (v) || TREE_CODE (v) == PARM_DECL)) ? v : NULL_TREE;
+    }
+  if (VAR_P (expr))
+    {
+      if (gimple *w = ip_nearest_write_before (expr, point))
+	{
+	  if (is_gimple_assign (w) && gimple_assign_single_p (w))
+	    if (tree b = ip_destroy_base_decl (gimple_assign_rhs1 (w), w,
+					       depth + 1))
+	      if (b != expr)
+		return b;
+	  if (gcall *call = dyn_cast<gcall *> (w))
+	    {
+	      tree fn = gimple_call_fndecl (call);
+	      if (fn && DECL_IOBJ_MEMBER_FUNCTION_P (fn)
+		  && !DECL_CONSTRUCTOR_P (fn)
+		  && gimple_call_num_args (call) >= 1)
+		if (tree b = ip_destroy_base_decl (gimple_call_arg (call, 0),
+						   call, depth + 1))
+		  if (b != expr)
+		    return b;
+	    }
+	}
+      return expr;
+    }
+  if (TREE_CODE (expr) == PARM_DECL)
+    return expr;
+  return NULL_TREE;
+}
+
+static bool
+ip_destroy_stmt_kills_p (gimple *stmt, tree target)
+{
+  if (gcall *call = dyn_cast<gcall *> (stmt))
+    {
+      if (tree carg = ip_construct_at_target_arg (call))
+	if (ip_destroy_base_decl (carg, call) == target)
+	  return true;
+      if (ip_now_valid_call_p (call) && gimple_call_num_args (call) >= 1)
+	if (ip_destroy_base_decl (gimple_call_arg (call, 0), call) == target)
+	  return true;
+      return false;
+    }
+  if (TREE_CODE (TREE_TYPE (target)) == POINTER_TYPE
+      && ip_defines_var_p (stmt, target))
+    return true;
+  return false;
+}
+
+static bool
+ip_destroy_stmt_uses_target_p (gimple *stmt, tree target)
+{
+  if (gimple_clobber_p (stmt))
+    return false;
+  if (gcall *call = dyn_cast<gcall *> (stmt))
+    {
+      if (gimple_call_internal_p (call) || ip_no_dangling_call_p (call)
+	  || ip_no_escape_call_p (call) || ip_now_valid_call_p (call)
+	  || ip_construct_at_target_arg (call) != NULL_TREE)
+	return false;
+      tree fn = gimple_call_fndecl (call);
+      if (fn && DECL_DESTRUCTOR_P (fn))
+	return false;
+      for (unsigned i = 0; i < gimple_call_num_args (call); ++i)
+	{
+	  tree arg = gimple_call_arg (call, i);
+	  if (ip_destroy_base_decl (arg, call) == target)
+	    return true;
+	  if (ip_object_root (arg) == target)
+	    return true;
+	}
+      return false;
+    }
+  if (is_gimple_assign (stmt) && gimple_assign_single_p (stmt))
+    {
+      tree rhs = gimple_assign_rhs1 (stmt);
+      tree lhs = gimple_assign_lhs (stmt);
+      if (TREE_CODE (rhs) != ADDR_EXPR)
+	{
+	  if (ip_object_root (rhs) == target)
+	    return true;
+	  tree rroot = rhs;
+	  while (TREE_CODE (rroot) == COMPONENT_REF
+		 || TREE_CODE (rroot) == ARRAY_REF
+		 || TREE_CODE (rroot) == BIT_FIELD_REF
+		 || TREE_CODE (rroot) == VIEW_CONVERT_EXPR)
+	    rroot = TREE_OPERAND (rroot, 0);
+	  if ((TREE_CODE (rroot) == MEM_REF
+	       || TREE_CODE (rroot) == INDIRECT_REF)
+	      && ip_destroy_base_decl (TREE_OPERAND (rroot, 0), stmt) == target)
+	    return true;
+	}
+      tree lroot = lhs;
+      while (TREE_CODE (lroot) == COMPONENT_REF
+	     || TREE_CODE (lroot) == ARRAY_REF
+	     || TREE_CODE (lroot) == BIT_FIELD_REF
+	     || TREE_CODE (lroot) == VIEW_CONVERT_EXPR)
+	lroot = TREE_OPERAND (lroot, 0);
+      if ((TREE_CODE (lroot) == MEM_REF || TREE_CODE (lroot) == INDIRECT_REF)
+	  && ip_destroy_base_decl (TREE_OPERAND (lroot, 0), stmt) == target)
+	return true;
+      if (lhs != target && ip_object_root (lhs) == target)
+	return true;
+      return false;
+    }
+  if (gimple_code (stmt) == GIMPLE_RETURN)
+    {
+      tree rv = gimple_return_retval (as_a<greturn *> (stmt));
+      return rv && TREE_CODE (rv) != ADDR_EXPR
+	     && (ip_object_root (rv) == target
+		 || ip_destroy_base_decl (rv, stmt) == target);
+    }
+  return false;
+}
+
+static void
+ip_check_destroy_calls (function *fun)
+{
+  auto_vec<tree> targets;
+  basic_block bb;
+  FOR_EACH_BB_FN (bb, fun)
+    for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
+	 gsi_next (&gsi))
+      if (gcall *call = dyn_cast<gcall *> (gsi_stmt (gsi)))
+	if (tree targ = ip_destroy_call_target_arg (call))
+	  if (tree decl = ip_destroy_base_decl (targ, call))
+	    if (!targets.contains (decl))
+	      targets.safe_push (decl);
+
+  if (targets.is_empty ())
+    return;
+
+  unsigned n = last_basic_block_for_fn (fun);
+  for (unsigned ti = 0; ti < targets.length (); ++ti)
+    {
+      tree target = targets[ti];
+      auto_vec<bool> block_in, block_out;
+      block_in.safe_grow_cleared (n);
+      block_out.safe_grow_cleared (n);
+
+      bool changed = true;
+      while (changed)
+	{
+	  changed = false;
+	  FOR_EACH_BB_FN (bb, fun)
+	    {
+	      bool in = false;
+	      edge e;
+	      edge_iterator ei;
+	      FOR_EACH_EDGE (e, ei, bb->preds)
+		if (block_out[e->src->index])
+		  {
+		    in = true;
+		    break;
+		  }
+	      if (in != block_in[bb->index])
+		{
+		  block_in[bb->index] = in;
+		  changed = true;
+		}
+	      bool state = in;
+	      for (gimple_stmt_iterator gsi = gsi_start_bb (bb);
+		   !gsi_end_p (gsi); gsi_next (&gsi))
+		{
+		  gimple *s = gsi_stmt (gsi);
+		  if (ip_destroy_stmt_kills_p (s, target))
+		    state = false;
+		  if (gcall *c = dyn_cast<gcall *> (s))
+		    if (tree targ = ip_destroy_call_target_arg (c))
+		      if (ip_destroy_base_decl (targ, c) == target)
+			state = true;
+		}
+	      if (state != block_out[bb->index])
+		{
+		  block_out[bb->index] = state;
+		  changed = true;
+		}
+	    }
+	}
+
+      FOR_EACH_BB_FN (bb, fun)
+	{
+	  bool state = block_in[bb->index];
+	  for (gimple_stmt_iterator gsi = gsi_start_bb (bb);
+	       !gsi_end_p (gsi); gsi_next (&gsi))
+	    {
+	      gimple *s = gsi_stmt (gsi);
+	      if (state && ip_destroy_stmt_uses_target_p (s, target)
+		  && !profiles_diagnostic_exempt_p (gimple_location (s),
+						    fun->decl,
+						    "std::invalidation"))
+		profiles_diagnostic_at (gimple_location (s),
+		  "std::invalidation",
+		  "use of %qD after destruction, not permitted under the "
+		  "%<std::invalidation%> profile", target);
+	      if (ip_destroy_stmt_kills_p (s, target))
+		state = false;
+	      if (gcall *c = dyn_cast<gcall *> (s))
+		if (tree targ = ip_destroy_call_target_arg (c))
+		  if (ip_destroy_base_decl (targ, c) == target)
+		    state = true;
+	    }
+	}
+    }
+}
+
 static void
 ip_collect_mutations (gcall *call, vec<ip_mutation> *out)
 {
+  if (tree dtarg = ip_destroy_call_target_arg (call))
+    {
+      tree decl = ip_destroy_base_decl (dtarg, call);
+      if (decl && CLASS_TYPE_P (TREE_TYPE (decl)))
+	{
+	  hash_set<tree> visited;
+	  if (ip_type_may_hold_pointer_p (TREE_TYPE (decl), &visited))
+	    out->safe_push ({ decl, TREE_TYPE (decl) });
+	}
+      return;
+    }
   bool via_virtual_dispatch = false;
   tree fndecl = gimple_call_fndecl (call);
   if (!fndecl)
@@ -6140,6 +6468,8 @@ ip_check_function (function *fun)
 
   ip_check_non_return_escapes (fun, ref_member_inits_to_check,
 			       member_init_calls_to_check);
+
+  ip_check_destroy_calls (fun);
 
   if ((mutating_calls.is_empty () || uses.is_empty ())
       && returns_to_check.is_empty ())
