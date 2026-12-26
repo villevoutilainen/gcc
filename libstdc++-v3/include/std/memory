@@ -73,6 +73,7 @@
 
 #if __cplusplus >= 201103L
 #  include <type_traits>
+#  include <initializer_list>
 #  include <bits/align.h>
 #  include <bits/uses_allocator.h>
 #  include <bits/alloc_traits.h>
@@ -176,6 +177,103 @@ get_pointer_safety() noexcept { return pointer_safety::relaxed; }
 _GLIBCXX_END_NAMESPACE_VERSION
 } // namespace
 #endif // C++11 to C++20
+
+#if __cplusplus >= 201103L
+namespace std _GLIBCXX_VISIBILITY(default)
+{
+_GLIBCXX_BEGIN_NAMESPACE_VERSION
+
+  /// P4416R0 [specialized.now] (Initialization profile): assert that the
+  /// [[ref_to_uninit]] memory *__p points to is now initialized.
+  template<typename _Tp>
+    [[__gnu__::__always_inline__]]
+    constexpr _Tp*
+    now_init(_Tp* __p _GLIBCXX_MUST_INIT) noexcept
+    { return __p; }
+
+  /// P4416R0 (Initialization profile): assert that the named object __obj
+  /// is now initialized.
+  template<typename _Tp>
+    [[__gnu__::__always_inline__]]
+    constexpr _Tp&
+    now_init_in_place(_Tp& __obj _GLIBCXX_MUST_INIT) noexcept
+    { return __obj; }
+
+  /// P4416R0 (Initialization profile): address-taking escape hatch for an
+  /// [[uninit]] object.
+  template<typename _Tp>
+    [[__gnu__::__always_inline__]]
+    constexpr _Tp&
+    escape_uninit(_Tp& __obj _GLIBCXX_REF_TO_UNINIT) noexcept
+    { return __obj; }
+
+  /// P4416R0 (Initialization profile): pointer-typed sibling of
+  /// escape_uninit().
+  template<typename _Tp>
+    [[__gnu__::__always_inline__]]
+    constexpr _Tp*
+    escape_ref_to_uninit(_Tp* __p _GLIBCXX_REF_TO_UNINIT) noexcept
+    { return __p; }
+
+  /// P4416R0 (Initialization profile): treat __x as referring to [[uninit]]
+  /// memory.
+  template<typename _Tp>
+    [[__gnu__::__always_inline__]]
+    constexpr _Tp*
+    now_uninit _GLIBCXX_REF_TO_UNINIT (_Tp* __x)
+    { return __x; }
+
+  /// P4417R0 [mem.nodangling] (Invalidation profile): assert that the
+  /// returned value contains no dangling pointer/reference.
+  template<typename _Tp>
+    [[__gnu__::__always_inline__]]
+    constexpr _Tp
+    no_dangling(_Tp __x)
+    { return __x; }
+
+  /// P4417R0 (Invalidation profile): assert that __obj is valid at this point.
+  template<typename _Tp>
+    [[__gnu__::__always_inline__]]
+    constexpr _Tp&
+    now_valid(_Tp& __obj _GLIBCXX_NOT_INVALIDATING) noexcept
+    { return __obj; }
+
+  /// P4417R0 (Invalidation profile): assert that the reference formed to
+  /// pass __x is not retained past the call.
+  template<typename _Tp>
+    [[__gnu__::__always_inline__]]
+    constexpr _Tp&&
+    no_escape(_Tp&& __x) noexcept
+    { return static_cast<_Tp&&>(__x); }
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winit-list-lifetime"
+  template<typename _Tp>
+    [[__gnu__::__always_inline__]]
+    constexpr std::initializer_list<_Tp>
+    no_escape(std::initializer_list<_Tp> __il) noexcept
+    { return __il; }
+#pragma GCC diagnostic pop
+
+  /// P4417R0 (Invalidation profile): assert that an [[owner]] pointer value
+  /// has been handed off for cleanup.
+  template<typename _Tp>
+    [[__gnu__::__always_inline__]]
+    constexpr _Tp
+    owner_consumed(_Tp __x)
+    { return __x; }
+
+  /// P4417R0 (Invalidation profile): assert that __x is an owning pointer
+  /// value eligible for deletion.
+  template<typename _Tp>
+    [[__gnu__::__always_inline__]]
+    constexpr _Tp
+    as_owner(_Tp __x)
+    { return __x; }
+
+_GLIBCXX_END_NAMESPACE_VERSION
+} // namespace
+#endif // C++11
 
 #ifdef __cpp_lib_parallel_algorithm // C++ >= 17 && HOSTED
 // Parallel STL algorithms

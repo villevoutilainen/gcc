@@ -1,10 +1,10 @@
 // { dg-do compile { target c++14 } }
 
 [[profiles::enforce(std::invalidation)]];
-[[profiles::exempt(std::invalidation, angle_header: "utility")]];
+[[profiles::exempt(std::invalidation, angle_header: "memory")]];
 [[profiles::exempt(std::invalidation, angle_header: "vector")]];
 
-#include <utility>
+#include <memory>
 #include <vector>
 
 int glob = 5;

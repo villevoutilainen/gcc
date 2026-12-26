@@ -1,7 +1,8 @@
 // { dg-do compile { target c++11 } }
 
 [[profiles::enforce(std::init)]];
-#include <utility>
+[[profiles::exempt(std::init, angle_header: "memory")]];
+#include <memory>
 
 int *
 ok_must_init (int *p [[must_init]])

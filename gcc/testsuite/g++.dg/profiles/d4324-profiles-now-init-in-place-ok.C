@@ -10,7 +10,8 @@
 // { dg-do compile { target c++11 } }
 
 [[profiles::enforce(std::init)]];
-#include <utility>
+[[profiles::exempt(std::init, angle_header: "memory")]];
+#include <memory>
 
 int use_it ()
 {

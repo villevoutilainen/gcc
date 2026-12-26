@@ -13,8 +13,9 @@
 // { dg-do compile { target c++11 } }
 
 [[profiles::enforce(std::init)]];
+[[profiles::exempt(std::init, angle_header: "memory")]];
 
-#include <utility>
+#include <memory>
 
 // (1) Every local is initialized where it's declared -- nothing to
 // annotate, nothing to prove.

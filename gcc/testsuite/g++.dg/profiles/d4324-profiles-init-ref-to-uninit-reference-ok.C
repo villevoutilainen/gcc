@@ -1,7 +1,8 @@
 // { dg-do compile { target c++11 } }
 
 [[profiles::enforce(std::init)]];
-#include <utility>
+[[profiles::exempt(std::init, angle_header: "memory")]];
+#include <memory>
 
 void take_uninit_ref (int &r [[ref_to_uninit]]);
 void init_ref (int &r [[must_init]]) { r = 42; }

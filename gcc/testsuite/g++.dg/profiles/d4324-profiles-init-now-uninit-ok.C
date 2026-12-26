@@ -10,10 +10,10 @@
 
 [[profiles::enforce(std::init)]];
 [[profiles::exempt(std::init, angle_header: "cstdlib")]];
-[[profiles::exempt(std::init, angle_header: "utility")]];
+[[profiles::exempt(std::init, angle_header: "memory")]];
 
 #include <cstdlib>
-#include <utility>
+#include <memory>
 
 [[ref_to_uninit]] void* my_malloc (size_t n)
 {

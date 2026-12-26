@@ -889,6 +889,22 @@ namespace std
 # endif
 #endif
 
+// Profile attributes (P4416R0 / P4417R0): silently ignored when their
+// profile is not enforced; empty in C++98 where [[...]] syntax is invalid.
+#if __cplusplus >= 201103L
+# define _GLIBCXX_OWNER [[owner]]
+# define _GLIBCXX_NOT_INVALIDATING [[not_invalidating]]
+# define _GLIBCXX_REF_TO_UNINIT [[ref_to_uninit]]
+# define _GLIBCXX_MUST_INIT [[must_init]]
+# define _GLIBCXX_NOW_INIT [[now_init]]
+#else
+# define _GLIBCXX_OWNER
+# define _GLIBCXX_NOT_INVALIDATING
+# define _GLIBCXX_REF_TO_UNINIT
+# define _GLIBCXX_MUST_INIT
+# define _GLIBCXX_NOW_INIT
+#endif
+
 // A trust point at the start of a library function's body, for a function
 // that isn't conveyor itself but calls conveyor functions on its own object
 // (_GLIBCXX_CONVEYOR_TRUST_THIS) or through a reference (_GLIBCXX_CONVEYOR_

@@ -14,9 +14,9 @@
 // { dg-do compile { target c++11 } }
 
 [[profiles::enforce(std::invalidation)]];
-[[profiles::exempt(std::invalidation, angle_header: "utility")]];
+[[profiles::exempt(std::invalidation, angle_header: "memory")]];
 
-#include <utility>
+#include <memory>
 
 struct PlainPtr
 {

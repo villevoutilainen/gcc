@@ -14,10 +14,10 @@
 
 [[profiles::enforce(std::invalidation)]];
 [[profiles::exempt(std::invalidation, angle_header: "vector")]];
-[[profiles::exempt(std::invalidation, angle_header: "utility")]];
+[[profiles::exempt(std::invalidation, angle_header: "memory")]];
 
 #include <vector>
-#include <utility>
+#include <memory>
 
 int* get_pointer (int* p) { return p; }
 

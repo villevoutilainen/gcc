@@ -17,8 +17,9 @@
 // { dg-do compile { target c++11 } }
 
 [[profiles::enforce(std::init)]];
+[[profiles::exempt(std::init, angle_header: "memory")]];
 
-#include <utility>
+#include <memory>
 
 struct S { int* elem [[ref_to_uninit]]; };
 

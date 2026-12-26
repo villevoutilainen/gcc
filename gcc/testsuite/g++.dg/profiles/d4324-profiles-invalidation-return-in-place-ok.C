@@ -9,11 +9,11 @@
 [[profiles::enforce(std::invalidation)]];
 [[profiles::exempt(std::invalidation, angle_header: "ctime")]];
 [[profiles::exempt(std::invalidation, angle_header: "cstring")]];
-[[profiles::exempt(std::invalidation, angle_header: "utility")]];
+[[profiles::exempt(std::invalidation, angle_header: "memory")]];
 
 #include <ctime>
 #include <cstring>
-#include <utility>
+#include <memory>
 
 struct Big { int a[9]; long g; const char *z; };
 static Big gb;

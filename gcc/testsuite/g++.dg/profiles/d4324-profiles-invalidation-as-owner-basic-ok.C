@@ -10,9 +10,9 @@
 // { dg-options "-std=c++20" }
 
 [[profiles::enforce(std::invalidation)]];
-[[profiles::exempt(std::invalidation, angle_header: "utility")]];
+[[profiles::exempt(std::invalidation, angle_header: "memory")]];
 
-#include <utility>
+#include <memory>
 
 int f (int *p, int *q)
 {
