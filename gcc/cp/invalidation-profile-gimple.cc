@@ -1058,6 +1058,15 @@ ip_no_escape_call_p (gcall *call)
    int value) is what's being stored.  */
 
 static bool
+ip_type_may_own_storage_p (tree type)
+{
+  if (!TYPE_HAS_NONTRIVIAL_DESTRUCTOR (type))
+    return false;
+  hash_set<tree> visited;
+  return ip_type_may_hold_pointer_p (type, &visited);
+}
+
+static bool
 ip_call_argument_escapes_locally_p (tree arg, tree param_type,
 				     gimple *call, int depth)
 {
@@ -1070,7 +1079,8 @@ ip_call_argument_escapes_locally_p (tree arg, tree param_type,
       if (TREE_CODE (stripped) == ADDR_EXPR)
 	{
 	  tree base = TREE_OPERAND (stripped, 0);
-	  if (VAR_P (base) || TREE_CODE (base) == PARM_DECL)
+	  if ((VAR_P (base) || TREE_CODE (base) == PARM_DECL)
+	      && !ip_type_may_own_storage_p (TREE_TYPE (base)))
 	    return ip_escapes_locally_p (base, call, depth + 1);
 	}
     }
@@ -1390,7 +1400,7 @@ ip_var_contents_escape_locally_p (tree var, gimple *point, int depth)
 	 gsi_next (&gsi))
       {
 	gimple *s = gsi_stmt (gsi);
-	if (reaching.contains (s) || gimple_clobber_p (s)
+	if (s == point || reaching.contains (s) || gimple_clobber_p (s)
 	    || !ip_stmt_may_reach_p (s, point))
 	  continue;
 	bool writes = false;
@@ -1429,6 +1439,8 @@ ip_var_contents_escape_locally_p (tree var, gimple *point, int depth)
 	    partial_writes = true;
 	    if (ip_no_dangling_call_p (call) || ip_no_escape_call_p (call))
 	      continue;
+	    if (!fndecl)
+	      return true;
 	    for (unsigned i = 0; i < gimple_call_num_args (call); ++i)
 	      {
 		tree arg = gimple_call_arg (call, i);
@@ -1689,7 +1701,8 @@ ip_escapes_locally_p (tree expr, gimple *point, int depth)
 	 this one call, so neither of the two questions above is even
 	 the right one to ask; there is nothing here for the trust
 	 premise above to apply to.  */
-      if (VAR_P (base) && DECL_ARTIFICIAL (base) && !DECL_NAME (base))
+      if (VAR_P (base) && DECL_ARTIFICIAL (base) && !DECL_NAME (base)
+	  && !ip_type_may_own_storage_p (TREE_TYPE (base)))
 	return ip_var_contents_escape_locally_p (base, point, depth + 1);
       return (VAR_P (base) || TREE_CODE (base) == PARM_DECL)
 	     && ip_local_var_p (base);
