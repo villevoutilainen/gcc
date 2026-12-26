@@ -5696,16 +5696,19 @@ ip_check_owner_binding (function *fun, tree decl, bool is_parameter)
      variable diagnostics (e.g. "cannot verify [[uninit]]") already
      anchor at the declaration rather than at every individual use.  */
   bool leaks_at_exit = false;
-  edge e;
-  edge_iterator ei;
-  FOR_EACH_EDGE (e, ei, EXIT_BLOCK_PTR_FOR_FN (fun)->preds)
+  if (!(VAR_P (decl) && is_global_var (decl) && profiles_owning_ptr_p (decl)))
     {
-      if (e->flags & EDGE_EH)
-	continue;
-      if (ip_owner_edge_refined_out (e, info.block_out, decl))
+      edge e;
+      edge_iterator ei;
+      FOR_EACH_EDGE (e, ei, EXIT_BLOCK_PTR_FOR_FN (fun)->preds)
 	{
-	  leaks_at_exit = true;
-	  break;
+	  if (e->flags & EDGE_EH)
+	    continue;
+	  if (ip_owner_edge_refined_out (e, info.block_out, decl))
+	    {
+	      leaks_at_exit = true;
+	      break;
+	    }
 	}
     }
   location_t leak_loc = (TREE_CODE (decl) == FIELD_DECL)
@@ -5960,26 +5963,31 @@ ip_check_owner_consumption (function *fun)
       ip_check_owner_binding (fun, parm, /*is_parameter=*/true);
 
   auto_vec<tree> local_decls;
+  auto_vec<tree> global_owner_decls;
   basic_block bb;
   FOR_EACH_BB_FN (bb, fun)
     for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
 	 gsi_next (&gsi))
       {
-	tree d = ip_owner_gen_lhs_decl (gsi_stmt (gsi));
-	if (!d || (is_global_var (d) && profiles_owning_ptr_p (d)))
-	  continue;
-	bool seen = false;
-	for (unsigned i = 0; i < local_decls.length (); ++i)
-	  if (local_decls[i] == d)
-	    {
-	      seen = true;
-	      break;
-	    }
-	if (!seen)
+	gimple *stmt = gsi_stmt (gsi);
+	tree d = ip_owner_gen_lhs_decl (stmt);
+	if (d && !local_decls.contains (d))
 	  local_decls.safe_push (d);
+	if (is_gimple_assign (stmt) && gimple_assign_single_p (stmt))
+	  {
+	    tree r = ip_trackable_decl (gimple_assign_rhs1 (stmt));
+	    if (r && VAR_P (r) && is_global_var (r)
+		&& TREE_CODE (TREE_TYPE (r)) == POINTER_TYPE
+		&& profiles_owning_ptr_p (r)
+		&& !global_owner_decls.contains (r))
+	      global_owner_decls.safe_push (r);
+	  }
       }
   for (unsigned i = 0; i < local_decls.length (); ++i)
     ip_check_owner_binding (fun, local_decls[i], /*is_parameter=*/false);
+  for (unsigned i = 0; i < global_owner_decls.length (); ++i)
+    if (!local_decls.contains (global_owner_decls[i]))
+      ip_check_owner_binding (fun, global_owner_decls[i], /*is_parameter=*/true);
 }
 
 static unsigned int
