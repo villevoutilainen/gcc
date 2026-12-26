@@ -16,6 +16,7 @@ int main ()
 {
   int storage = 0;
   int* p = &storage;
+  std::destroy_at (p);
   int* q = std::construct_at (p, 5);
   return *q;
 }
