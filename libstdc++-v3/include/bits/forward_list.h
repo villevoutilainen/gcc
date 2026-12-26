@@ -1181,7 +1181,7 @@ namespace __fwdlist
        */
       [[__nodiscard__]]
       iterator
-      before_begin() noexcept
+      before_begin _GLIBCXX_NOT_INVALIDATING() noexcept
       { return iterator(this->_M_impl._M_head._M_base_ptr()); }
 
       /**
@@ -1200,7 +1200,7 @@ namespace __fwdlist
        */
       [[__nodiscard__]]
       iterator
-      begin() noexcept
+      begin _GLIBCXX_NOT_INVALIDATING() noexcept
       { return iterator(this->_M_impl._M_head._M_next); }
 
       /**
@@ -1220,7 +1220,7 @@ namespace __fwdlist
        */
       [[__nodiscard__]]
       iterator
-      end() noexcept
+      end _GLIBCXX_NOT_INVALIDATING() noexcept
       { return iterator(nullptr); }
 
       /**
@@ -1288,7 +1288,7 @@ namespace __fwdlist
        */
       [[__nodiscard__]]
       reference
-      front() _GLIBCXX_PRECONDITION_NONEMPTY()
+      front _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_PRECONDITION_NONEMPTY()
       _GLIBCXX_CONVEYOR_REQUIRES_THIS _GLIBCXX_CONVEYOR_RETURNS_OBJECT
       {
 	__glibcxx_requires_nonempty();

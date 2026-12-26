@@ -386,7 +386,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  element in the %unordered_set.
        */
       iterator
-      begin() noexcept
+      begin _GLIBCXX_NOT_INVALIDATING() noexcept
       { return _M_h.begin(); }
 
       const_iterator
@@ -400,7 +400,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  element in the %unordered_set.
        */
       iterator
-      end() noexcept _GLIBCXX_CONVEYOR
+      end _GLIBCXX_NOT_INVALIDATING() noexcept _GLIBCXX_CONVEYOR
       { return _M_h.end(); }
 
       const_iterator
@@ -769,13 +769,13 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  past-the-end ( @c end() ) iterator.
        */
       iterator
-      find(const key_type& __x)
+      find _GLIBCXX_NOT_INVALIDATING(const key_type& __x)
       { return _M_h.find(__x); }
 
 #ifdef __glibcxx_generic_unordered_lookup // C++ >= 20 && HOSTED
       template<typename _Kt>
 	auto
-	find(const _Kt& __x)
+	find _GLIBCXX_NOT_INVALIDATING(const _Kt& __x)
 	-> decltype(_M_h._M_find_tr(__x))
 	{ return _M_h._M_find_tr(__x); }
 #endif
@@ -850,13 +850,13 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  This function probably only makes sense for multisets.
        */
       std::pair<iterator, iterator>
-      equal_range(const key_type& __x)
+      equal_range _GLIBCXX_NOT_INVALIDATING(const key_type& __x)
       { return _M_h.equal_range(__x); }
 
 #ifdef __glibcxx_generic_unordered_lookup // C++ >= 20 && HOSTED
       template<typename _Kt>
 	auto
-	equal_range(const _Kt& __x)
+	equal_range _GLIBCXX_NOT_INVALIDATING(const _Kt& __x)
 	-> decltype(_M_h._M_equal_range_tr(__x))
 	{ return _M_h._M_equal_range_tr(__x); }
 #endif
@@ -921,7 +921,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  @return  A read-only local iterator.
        */
       local_iterator
-      begin(size_type __n)
+      begin _GLIBCXX_NOT_INVALIDATING(size_type __n)
       { return _M_h.begin(__n); }
 
       const_local_iterator
@@ -941,7 +941,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  @return  A read-only local iterator.
        */
       local_iterator
-      end(size_type __n)
+      end _GLIBCXX_NOT_INVALIDATING(size_type __n)
       { return _M_h.end(__n); }
 
       const_local_iterator
@@ -1435,7 +1435,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  element in the %unordered_multiset.
        */
       iterator
-      begin() noexcept
+      begin _GLIBCXX_NOT_INVALIDATING() noexcept
       { return _M_h.begin(); }
 
       const_iterator
@@ -1449,7 +1449,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  element in the %unordered_multiset.
        */
       iterator
-      end() noexcept _GLIBCXX_CONVEYOR
+      end _GLIBCXX_NOT_INVALIDATING() noexcept _GLIBCXX_CONVEYOR
       { return _M_h.end(); }
 
       const_iterator
@@ -1798,13 +1798,13 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  past-the-end ( @c end() ) iterator.
        */
       iterator
-      find(const key_type& __x)
+      find _GLIBCXX_NOT_INVALIDATING(const key_type& __x)
       { return _M_h.find(__x); }
 
 #ifdef __glibcxx_generic_unordered_lookup // C++ >= 20 && HOSTED
       template<typename _Kt>
 	auto
-	find(const _Kt& __x)
+	find _GLIBCXX_NOT_INVALIDATING(const _Kt& __x)
 	-> decltype(_M_h._M_find_tr(__x))
 	{ return _M_h._M_find_tr(__x); }
 #endif
@@ -1867,13 +1867,13 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *           matching given key.
        */
       std::pair<iterator, iterator>
-      equal_range(const key_type& __x)
+      equal_range _GLIBCXX_NOT_INVALIDATING(const key_type& __x)
       { return _M_h.equal_range(__x); }
 
 #ifdef __glibcxx_generic_unordered_lookup // C++ >= 20 && HOSTED
       template<typename _Kt>
 	auto
-	equal_range(const _Kt& __x)
+	equal_range _GLIBCXX_NOT_INVALIDATING(const _Kt& __x)
 	-> decltype(_M_h._M_equal_range_tr(__x))
 	{ return _M_h._M_equal_range_tr(__x); }
 #endif
@@ -1938,7 +1938,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  @return  A read-only local iterator.
        */
       local_iterator
-      begin(size_type __n)
+      begin _GLIBCXX_NOT_INVALIDATING(size_type __n)
       { return _M_h.begin(__n); }
 
       const_local_iterator
@@ -1958,7 +1958,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  @return  A read-only local iterator.
        */
       local_iterator
-      end(size_type __n)
+      end _GLIBCXX_NOT_INVALIDATING(size_type __n)
       { return _M_h.end(__n); }
 
       const_local_iterator

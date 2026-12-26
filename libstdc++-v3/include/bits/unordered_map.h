@@ -390,7 +390,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  %unordered_map.
        */
       iterator
-      begin() noexcept
+      begin _GLIBCXX_NOT_INVALIDATING() noexcept
       { return _M_h.begin(); }
 
       ///@{
@@ -412,7 +412,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  the %unordered_map.
        */
       iterator
-      end() noexcept _GLIBCXX_CONVEYOR
+      end _GLIBCXX_NOT_INVALIDATING() noexcept _GLIBCXX_CONVEYOR
       { return _M_h.end(); }
 
       ///@{
@@ -1029,13 +1029,13 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  past-the-end ( @c end() ) iterator.
        */
       iterator
-      find(const key_type& __x)
+      find _GLIBCXX_NOT_INVALIDATING(const key_type& __x)
       { return _M_h.find(__x); }
 
 #ifdef __glibcxx_generic_unordered_lookup // C++ >= 20 && HOSTED
       template<typename _Kt>
 	auto
-	find(const _Kt& __x) -> decltype(_M_h._M_find_tr(__x))
+	find _GLIBCXX_NOT_INVALIDATING(const _Kt& __x) -> decltype(_M_h._M_find_tr(__x))
 	{ return _M_h._M_find_tr(__x); }
 #endif
 
@@ -1102,13 +1102,13 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  This function probably only makes sense for %unordered_multimap.
        */
       std::pair<iterator, iterator>
-      equal_range(const key_type& __x)
+      equal_range _GLIBCXX_NOT_INVALIDATING(const key_type& __x)
       { return _M_h.equal_range(__x); }
 
 #ifdef __glibcxx_generic_unordered_lookup // C++ >= 20 && HOSTED
       template<typename _Kt>
 	auto
-	equal_range(const _Kt& __x)
+	equal_range _GLIBCXX_NOT_INVALIDATING(const _Kt& __x)
 	-> decltype(_M_h._M_equal_range_tr(__x))
 	{ return _M_h._M_equal_range_tr(__x); }
 #endif
@@ -1166,13 +1166,13 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  @throw  std::out_of_range  If no such data is present.
        */
       mapped_type&
-      at(const key_type& __k)
+      at _GLIBCXX_NOT_INVALIDATING(const key_type& __k)
       { return _M_h.at(__k); }
 
 #ifdef __glibcxx_associative_heterogeneous_insertion  // C++26
       template <__heterogeneous_hash_key<unordered_map> _Kt>
 	mapped_type&
-	at(const _Kt& __k)
+	at _GLIBCXX_NOT_INVALIDATING(const _Kt& __k)
 	{ return _M_h._M_at_tr(__k); }
 #endif
 
@@ -1234,7 +1234,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  @return  A read/write local iterator.
        */
       local_iterator
-      begin(size_type __n)
+      begin _GLIBCXX_NOT_INVALIDATING(size_type __n)
       { return _M_h.begin(__n); }
 
       ///@{
@@ -1260,7 +1260,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  @return  A read/write local iterator.
        */
       local_iterator
-      end(size_type __n)
+      end _GLIBCXX_NOT_INVALIDATING(size_type __n)
       { return _M_h.end(__n); }
 
       ///@{
@@ -1761,7 +1761,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  %unordered_multimap.
        */
       iterator
-      begin() noexcept
+      begin _GLIBCXX_NOT_INVALIDATING() noexcept
       { return _M_h.begin(); }
 
       ///@{
@@ -1783,7 +1783,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  the %unordered_multimap.
        */
       iterator
-      end() noexcept _GLIBCXX_CONVEYOR
+      end _GLIBCXX_NOT_INVALIDATING() noexcept _GLIBCXX_CONVEYOR
       { return _M_h.end(); }
 
       ///@{
@@ -2156,13 +2156,13 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  past-the-end ( @c end() ) iterator.
        */
       iterator
-      find(const key_type& __x)
+      find _GLIBCXX_NOT_INVALIDATING(const key_type& __x)
       { return _M_h.find(__x); }
 
 #ifdef __glibcxx_generic_unordered_lookup // C++ >= 20 && HOSTED
       template<typename _Kt>
 	auto
-	find(const _Kt& __x) -> decltype(_M_h._M_find_tr(__x))
+	find _GLIBCXX_NOT_INVALIDATING(const _Kt& __x) -> decltype(_M_h._M_find_tr(__x))
 	{ return _M_h._M_find_tr(__x); }
 #endif
 
@@ -2223,13 +2223,13 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *           matching given key.
        */
       std::pair<iterator, iterator>
-      equal_range(const key_type& __x)
+      equal_range _GLIBCXX_NOT_INVALIDATING(const key_type& __x)
       { return _M_h.equal_range(__x); }
 
 #ifdef __glibcxx_generic_unordered_lookup // C++ >= 20 && HOSTED
       template<typename _Kt>
 	auto
-	equal_range(const _Kt& __x)
+	equal_range _GLIBCXX_NOT_INVALIDATING(const _Kt& __x)
 	-> decltype(_M_h._M_equal_range_tr(__x))
 	{ return _M_h._M_equal_range_tr(__x); }
 #endif
@@ -2293,7 +2293,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  @return  A read/write local iterator.
        */
       local_iterator
-      begin(size_type __n)
+      begin _GLIBCXX_NOT_INVALIDATING(size_type __n)
       { return _M_h.begin(__n); }
 
       ///@{
@@ -2319,7 +2319,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  @return  A read/write local iterator.
        */
       local_iterator
-      end(size_type __n)
+      end _GLIBCXX_NOT_INVALIDATING(size_type __n)
       { return _M_h.end(__n); }
 
       ///@{

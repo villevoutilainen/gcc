@@ -265,7 +265,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
        */
       _GLIBCXX_NODISCARD
       _GLIBCXX26_CONSTEXPR reference
-      top() _GLIBCXX_PRECONDITION_NONEMPTY()
+      top _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_PRECONDITION_NONEMPTY()
       {
 	__glibcxx_requires_nonempty();
 	return c.back();

@@ -830,7 +830,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  past-the-end ( @c end() ) iterator.
        */
       iterator
-      find(const key_type& __x)
+      find _GLIBCXX_NOT_INVALIDATING(const key_type& __x)
       { return _M_t.find(__x); }
 
       const_iterator
@@ -840,7 +840,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
 #ifdef __glibcxx_generic_associative_lookup // C++ >= 14
       template<typename _Kt>
 	auto
-	find(const _Kt& __x)
+	find _GLIBCXX_NOT_INVALIDATING(const _Kt& __x)
 	-> decltype(iterator{_M_t._M_find_tr(__x)})
 	{ return iterator{_M_t._M_find_tr(__x)}; }
 
@@ -865,7 +865,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  or end() if no such element exists.
        */
       iterator
-      lower_bound(const key_type& __x)
+      lower_bound _GLIBCXX_NOT_INVALIDATING(const key_type& __x)
       { return _M_t.lower_bound(__x); }
 
       const_iterator
@@ -875,7 +875,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
 #ifdef __glibcxx_generic_associative_lookup // C++ >= 14
       template<typename _Kt>
 	auto
-	lower_bound(const _Kt& __x)
+	lower_bound _GLIBCXX_NOT_INVALIDATING(const _Kt& __x)
 	-> decltype(iterator(_M_t._M_lower_bound_tr(__x)))
 	{ return iterator(_M_t._M_lower_bound_tr(__x)); }
 
@@ -895,7 +895,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *          greater than key, or end().
        */
       iterator
-      upper_bound(const key_type& __x)
+      upper_bound _GLIBCXX_NOT_INVALIDATING(const key_type& __x)
       { return _M_t.upper_bound(__x); }
 
       const_iterator
@@ -905,7 +905,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
 #ifdef __glibcxx_generic_associative_lookup // C++ >= 14
       template<typename _Kt>
 	auto
-	upper_bound(const _Kt& __x)
+	upper_bound _GLIBCXX_NOT_INVALIDATING(const _Kt& __x)
 	-> decltype(iterator(_M_t._M_upper_bound_tr(__x)))
 	{ return iterator(_M_t._M_upper_bound_tr(__x)); }
 
@@ -934,7 +934,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  This function probably only makes sense for multisets.
        */
       std::pair<iterator, iterator>
-      equal_range(const key_type& __x)
+      equal_range _GLIBCXX_NOT_INVALIDATING(const key_type& __x)
       { return _M_t.equal_range(__x); }
 
       std::pair<const_iterator, const_iterator>
@@ -944,7 +944,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
 #ifdef __glibcxx_generic_associative_lookup // C++ >= 14
       template<typename _Kt>
 	auto
-	equal_range(const _Kt& __x)
+	equal_range _GLIBCXX_NOT_INVALIDATING(const _Kt& __x)
 	-> decltype(pair<iterator, iterator>(_M_t._M_equal_range_tr(__x)))
 	{ return pair<iterator, iterator>(_M_t._M_equal_range_tr(__x)); }
 

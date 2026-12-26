@@ -1576,7 +1576,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CXX11
        */
       _GLIBCXX_NODISCARD _GLIBCXX20_CONSTEXPR
       iterator
-      begin() _GLIBCXX_NOEXCEPT
+      begin _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT
       { _GLIBCXX_CONVEYOR_TRUST_THIS; return iterator(_M_data()); }
 
       /**
@@ -1594,7 +1594,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CXX11
        */
       _GLIBCXX_NODISCARD _GLIBCXX20_CONSTEXPR
       iterator
-      end() _GLIBCXX_NOEXCEPT
+      end _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT
       { _GLIBCXX_CONVEYOR_TRUST_THIS; return iterator(_M_data() + this->size()); }
 
       /**
@@ -1613,7 +1613,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CXX11
        */
       _GLIBCXX_NODISCARD _GLIBCXX20_CONSTEXPR
       reverse_iterator
-      rbegin() _GLIBCXX_NOEXCEPT
+      rbegin _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT
       { return reverse_iterator(this->end()); }
 
       /**
@@ -1633,7 +1633,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CXX11
        */
       _GLIBCXX_NODISCARD _GLIBCXX20_CONSTEXPR
       reverse_iterator
-      rend() _GLIBCXX_NOEXCEPT
+      rend _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT
       { return reverse_iterator(this->begin()); }
 
       /**
@@ -1949,7 +1949,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CXX11
        */
       _GLIBCXX_NODISCARD _GLIBCXX20_CONSTEXPR
       reference
-      operator[](size_type __pos) _GLIBCXX_CONVEYOR_AUTO
+      operator[] _GLIBCXX_NOT_INVALIDATING(size_type __pos) _GLIBCXX_CONVEYOR_AUTO
 #if defined(_GLIBCXX_CONVEYOR_ASSERTIONS) && defined(__cpp_contract_control_objects)
       pre<std::contracts::conveyor_assert_v>(std::is_object_address (this))
 #endif
@@ -2000,7 +2000,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CXX11
        */
       _GLIBCXX_NODISCARD _GLIBCXX20_CONSTEXPR
       reference
-      at(size_type __n)
+      at _GLIBCXX_NOT_INVALIDATING(size_type __n)
       {
 	_GLIBCXX_CONVEYOR_TRUST_THIS;
 	if (__n >= size())
@@ -2018,7 +2018,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CXX11
        */
       _GLIBCXX_NODISCARD _GLIBCXX20_CONSTEXPR
       reference
-      front() noexcept
+      front _GLIBCXX_NOT_INVALIDATING() noexcept
       _GLIBCXX_CONVEYOR_REQUIRES_THIS
       {
 	__glibcxx_assert(!empty());
@@ -2043,7 +2043,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CXX11
        */
       _GLIBCXX_NODISCARD _GLIBCXX20_CONSTEXPR
       reference
-      back() noexcept
+      back _GLIBCXX_NOT_INVALIDATING() noexcept
 #if defined(_GLIBCXX_CONVEYOR_ASSERTIONS) && defined(__cpp_contract_control_objects)
       pre<std::contracts::conveyor_assert_v>(std::is_object_address (this))
 #endif
@@ -3593,7 +3593,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CXX11
       */
       _GLIBCXX_NODISCARD _GLIBCXX20_CONSTEXPR
       _CharT*
-      data() noexcept _GLIBCXX_CONVEYOR_AUTO
+      data _GLIBCXX_NOT_INVALIDATING() noexcept _GLIBCXX_CONVEYOR_AUTO
       { _GLIBCXX_CONVEYOR_TRUST_THIS; return _M_data(); }
 #endif
 

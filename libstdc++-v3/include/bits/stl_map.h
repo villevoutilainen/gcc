@@ -389,7 +389,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  Iteration is done in ascending order according to the keys.
        */
       iterator
-      begin() _GLIBCXX_NOEXCEPT _GLIBCXX_CONVEYOR_AUTO
+      begin _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT _GLIBCXX_CONVEYOR_AUTO
       { return _M_t.begin(); }
 
       /**
@@ -407,7 +407,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  according to the keys.
        */
       iterator
-      end() _GLIBCXX_NOEXCEPT _GLIBCXX_CONVEYOR_AUTO
+      end _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT _GLIBCXX_CONVEYOR_AUTO
       { _GLIBCXX_CONVEYOR_TRUST_THIS; return _M_t.end(); }
 
       /**
@@ -425,7 +425,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  keys.
        */
       reverse_iterator
-      rbegin() _GLIBCXX_NOEXCEPT
+      rbegin _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT
       { return _M_t.rbegin(); }
 
       /**
@@ -443,7 +443,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  according to the keys.
        */
       reverse_iterator
-      rend() _GLIBCXX_NOEXCEPT
+      rend _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT
       { return _M_t.rend(); }
 
       /**
@@ -590,7 +590,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  first is chosen.
        */
       mapped_type&
-      at(const key_type& __k)
+      at _GLIBCXX_NOT_INVALIDATING(const key_type& __k)
       {
 	iterator __i = lower_bound(__k);
 	_GLIBCXX_CONVEYOR_TRUST_THIS;
@@ -602,7 +602,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
 #ifdef __glibcxx_associative_heterogeneous_insertion  // C++26
       template <__heterogeneous_tree_key<map> _Kt>
 	mapped_type&
-	at(const _Kt& __k)
+	at _GLIBCXX_NOT_INVALIDATING(const _Kt& __k)
 	{
 	  iterator __i = lower_bound(__k);
 	  _GLIBCXX_CONVEYOR_TRUST_THIS;
@@ -1438,13 +1438,13 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        */
 
       iterator
-      find(const key_type& __x)
+      find _GLIBCXX_NOT_INVALIDATING(const key_type& __x)
       { return _M_t.find(__x); }
 
 #ifdef __glibcxx_generic_associative_lookup // C++ >= 14
       template<typename _Kt>
 	auto
-	find(const _Kt& __x) -> decltype(_M_t._M_find_tr(__x))
+	find _GLIBCXX_NOT_INVALIDATING(const _Kt& __x) -> decltype(_M_t._M_find_tr(__x))
 	{ return _M_t._M_find_tr(__x); }
 #endif
       ///@}
@@ -1537,13 +1537,13 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  or end() if no such element exists.
        */
       iterator
-      lower_bound(const key_type& __x)
+      lower_bound _GLIBCXX_NOT_INVALIDATING(const key_type& __x)
       { return _M_t.lower_bound(__x); }
 
 #ifdef __glibcxx_generic_associative_lookup // C++ >= 14
       template<typename _Kt>
 	auto
-	lower_bound(const _Kt& __x)
+	lower_bound _GLIBCXX_NOT_INVALIDATING(const _Kt& __x)
 	-> decltype(iterator(_M_t._M_lower_bound_tr(__x)))
 	{ return iterator(_M_t._M_lower_bound_tr(__x)); }
 #endif
@@ -1582,13 +1582,13 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *          greater than key, or end().
        */
       iterator
-      upper_bound(const key_type& __x)
+      upper_bound _GLIBCXX_NOT_INVALIDATING(const key_type& __x)
       { return _M_t.upper_bound(__x); }
 
 #ifdef __glibcxx_generic_associative_lookup // C++ >= 14
       template<typename _Kt>
 	auto
-	upper_bound(const _Kt& __x)
+	upper_bound _GLIBCXX_NOT_INVALIDATING(const _Kt& __x)
 	-> decltype(iterator(_M_t._M_upper_bound_tr(__x)))
 	{ return iterator(_M_t._M_upper_bound_tr(__x)); }
 #endif
@@ -1631,13 +1631,13 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  This function probably only makes sense for multimaps.
        */
       std::pair<iterator, iterator>
-      equal_range(const key_type& __x)
+      equal_range _GLIBCXX_NOT_INVALIDATING(const key_type& __x)
       { return _M_t.equal_range(__x); }
 
 #ifdef __glibcxx_generic_associative_lookup // C++ >= 14
       template<typename _Kt>
 	auto
-	equal_range(const _Kt& __x)
+	equal_range _GLIBCXX_NOT_INVALIDATING(const _Kt& __x)
 	-> decltype(pair<iterator, iterator>(_M_t._M_equal_range_tr(__x)))
 	{ return pair<iterator, iterator>(_M_t._M_equal_range_tr(__x)); }
 #endif

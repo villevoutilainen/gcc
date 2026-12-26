@@ -121,7 +121,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 
       // DR 776.
       _GLIBCXX20_CONSTEXPR void
-      fill(const value_type& __u)
+      fill _GLIBCXX_NOT_INVALIDATING(const value_type& __u)
       {
 	_GLIBCXX_CONVEYOR_TRUST_THIS;
 	std::fill_n(begin(), std::__trust_object(*this).size(), __u);
@@ -135,7 +135,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       // Iterators.
       [[__gnu__::__const__, __nodiscard__]]
       _GLIBCXX17_CONSTEXPR iterator
-      begin() noexcept
+      begin _GLIBCXX_NOT_INVALIDATING() noexcept
       { return iterator(data()); }
 
       [[__nodiscard__]]
@@ -145,7 +145,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 
       [[__gnu__::__const__, __nodiscard__]]
       _GLIBCXX17_CONSTEXPR iterator
-      end() noexcept
+      end _GLIBCXX_NOT_INVALIDATING() noexcept
       { return iterator(data() + _Nm); }
 
       [[__nodiscard__]]
@@ -155,7 +155,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 
       [[__gnu__::__const__, __nodiscard__]]
       _GLIBCXX17_CONSTEXPR reverse_iterator
-      rbegin() noexcept
+      rbegin _GLIBCXX_NOT_INVALIDATING() noexcept
       { return reverse_iterator(end()); }
 
       [[__nodiscard__]]
@@ -165,7 +165,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 
       [[__gnu__::__const__, __nodiscard__]]
       _GLIBCXX17_CONSTEXPR reverse_iterator
-      rend() noexcept
+      rend _GLIBCXX_NOT_INVALIDATING() noexcept
       { return reverse_iterator(begin()); }
 
       [[__nodiscard__]]
@@ -209,7 +209,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       // Element access.
       [[__nodiscard__]]
       _GLIBCXX17_CONSTEXPR reference
-      operator[](size_type __n) noexcept _GLIBCXX_CONVEYOR_AUTO
+      operator[] _GLIBCXX_NOT_INVALIDATING(size_type __n) noexcept _GLIBCXX_CONVEYOR_AUTO
       _GLIBCXX_PRECONDITION_SUBSCRIPT(__n)
       _GLIBCXX_CONVEYOR_RETURNS_OBJECT
       {
@@ -232,7 +232,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       }
 
       _GLIBCXX17_CONSTEXPR reference
-      at(size_type __n)
+      at _GLIBCXX_NOT_INVALIDATING(size_type __n)
       {
 	if (__n >= _Nm)
 	  std::__throw_out_of_range_fmt(__N("array::at: __n (which is %zu) "
@@ -255,7 +255,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 
       [[__nodiscard__]]
       _GLIBCXX17_CONSTEXPR reference
-      front() noexcept _GLIBCXX_PRECONDITION_NONEMPTY()
+      front _GLIBCXX_NOT_INVALIDATING() noexcept _GLIBCXX_PRECONDITION_NONEMPTY()
       {
 	__glibcxx_requires_nonempty();
 	return _M_elems[(size_type)0];
@@ -273,7 +273,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 
       [[__nodiscard__]]
       _GLIBCXX17_CONSTEXPR reference
-      back() noexcept _GLIBCXX_PRECONDITION_NONEMPTY()
+      back _GLIBCXX_NOT_INVALIDATING() noexcept _GLIBCXX_PRECONDITION_NONEMPTY()
       _GLIBCXX_CONVEYOR_RETURNS_OBJECT
       {
 	__glibcxx_requires_nonempty();
@@ -293,7 +293,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 
       [[__nodiscard__, __gnu__::__const__, __gnu__::__always_inline__]]
       _GLIBCXX17_CONSTEXPR pointer
-      data() noexcept
+      data _GLIBCXX_NOT_INVALIDATING() noexcept
       { return static_cast<pointer>(_M_elems); }
 
       [[__nodiscard__]]

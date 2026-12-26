@@ -1486,7 +1486,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CXX11
       _GLIBCXX_NODISCARD
       [[not_invalidating]]
       iterator
-      begin() _GLIBCXX_NOEXCEPT _GLIBCXX_CONVEYOR_AUTO
+      begin _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT _GLIBCXX_CONVEYOR_AUTO
       { return iterator(this->_M_impl._M_node._M_next); }
 
       /**
@@ -1507,7 +1507,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CXX11
       _GLIBCXX_NODISCARD
       [[not_invalidating]]
       iterator
-      end() _GLIBCXX_NOEXCEPT _GLIBCXX_CONVEYOR_AUTO
+      end _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT _GLIBCXX_CONVEYOR_AUTO
       { _GLIBCXX_CONVEYOR_TRUST_THIS; return iterator(this->_M_impl._M_node._M_base()); }
 
       /**
@@ -1527,7 +1527,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CXX11
        */
       _GLIBCXX_NODISCARD
       reverse_iterator
-      rbegin() _GLIBCXX_NOEXCEPT
+      rbegin _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT
       { return reverse_iterator(end()); }
 
       /**
@@ -1547,7 +1547,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CXX11
        */
       _GLIBCXX_NODISCARD
       reverse_iterator
-      rend() _GLIBCXX_NOEXCEPT
+      rend _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT
       { return reverse_iterator(begin()); }
 
       /**
@@ -1678,7 +1678,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CXX11
        */
       _GLIBCXX_NODISCARD
       reference
-      front() _GLIBCXX_NOEXCEPT _GLIBCXX_PRECONDITION_NONEMPTY()
+      front _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT _GLIBCXX_PRECONDITION_NONEMPTY()
       _GLIBCXX_CONVEYOR_REQUIRES_THIS _GLIBCXX_CONVEYOR_RETURNS_OBJECT
       {
 	__glibcxx_requires_nonempty();
@@ -1704,7 +1704,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CXX11
        */
       _GLIBCXX_NODISCARD
       reference
-      back() _GLIBCXX_NOEXCEPT _GLIBCXX_PRECONDITION_NONEMPTY()
+      back _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT _GLIBCXX_PRECONDITION_NONEMPTY()
       _GLIBCXX_CONVEYOR_REQUIRES_THIS _GLIBCXX_CONVEYOR_RETURNS_OBJECT
       {
 	__glibcxx_requires_nonempty();

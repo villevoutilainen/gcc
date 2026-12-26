@@ -1083,7 +1083,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
 
       _GLIBCXX_NODISCARD _GLIBCXX20_CONSTEXPR
       iterator
-      begin() _GLIBCXX_NOEXCEPT
+      begin _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT
       { return iterator(this->_M_impl._M_start._M_p, 0); }
 
       _GLIBCXX_NODISCARD _GLIBCXX20_CONSTEXPR
@@ -1093,7 +1093,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
 
       _GLIBCXX_NODISCARD _GLIBCXX20_CONSTEXPR
       iterator
-      end() _GLIBCXX_NOEXCEPT
+      end _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT
       { return this->_M_impl._M_finish; }
 
       _GLIBCXX_NODISCARD _GLIBCXX20_CONSTEXPR
@@ -1103,7 +1103,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
 
       _GLIBCXX_NODISCARD _GLIBCXX20_CONSTEXPR
       reverse_iterator
-      rbegin() _GLIBCXX_NOEXCEPT
+      rbegin _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT
       { return reverse_iterator(end()); }
 
       _GLIBCXX_NODISCARD _GLIBCXX20_CONSTEXPR
@@ -1113,7 +1113,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
 
       _GLIBCXX_NODISCARD _GLIBCXX20_CONSTEXPR
       reverse_iterator
-      rend() _GLIBCXX_NOEXCEPT
+      rend _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT
       { return reverse_iterator(begin()); }
 
       _GLIBCXX_NODISCARD _GLIBCXX20_CONSTEXPR
@@ -1174,7 +1174,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
 
       _GLIBCXX_NODISCARD _GLIBCXX20_CONSTEXPR
       reference
-      operator[](size_type __n) _GLIBCXX_PRECONDITION_SUBSCRIPT(__n)
+      operator[] _GLIBCXX_NOT_INVALIDATING(size_type __n) _GLIBCXX_PRECONDITION_SUBSCRIPT(__n)
       {
 	__glibcxx_requires_subscript(__n);
 	return _Bit_reference (this->_M_impl._M_start._M_p
@@ -1207,7 +1207,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
     public:
       _GLIBCXX_NODISCARD _GLIBCXX20_CONSTEXPR
       reference
-      at(size_type __n)
+      at _GLIBCXX_NOT_INVALIDATING(size_type __n)
       {
 	_M_range_check(__n);
 	return (*this)[__n];
@@ -1233,7 +1233,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
 
       _GLIBCXX_NODISCARD _GLIBCXX20_CONSTEXPR
       reference
-      front() _GLIBCXX_PRECONDITION_NONEMPTY()
+      front _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_PRECONDITION_NONEMPTY()
       {
 	__glibcxx_requires_nonempty();
 	return *begin();
@@ -1249,7 +1249,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
 
       _GLIBCXX_NODISCARD _GLIBCXX20_CONSTEXPR
       reference
-      back() _GLIBCXX_PRECONDITION_NONEMPTY()
+      back _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_PRECONDITION_NONEMPTY()
       {
 	__glibcxx_requires_nonempty();
 	return *(end() - 1);

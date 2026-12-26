@@ -1348,7 +1348,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        */
       _GLIBCXX_NODISCARD
       _GLIBCXX26_CONSTEXPR iterator
-      begin() _GLIBCXX_NOEXCEPT _GLIBCXX_CONVEYOR_AUTO
+      begin _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT _GLIBCXX_CONVEYOR_AUTO
       { return this->_M_impl._M_start; }
 
       /**
@@ -1367,7 +1367,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        */
       _GLIBCXX_NODISCARD
       _GLIBCXX26_CONSTEXPR iterator
-      end() _GLIBCXX_NOEXCEPT _GLIBCXX_CONVEYOR_AUTO
+      end _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT _GLIBCXX_CONVEYOR_AUTO
       { return this->_M_impl._M_finish; }
 
       /**
@@ -1387,7 +1387,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        */
       _GLIBCXX_NODISCARD
       _GLIBCXX26_CONSTEXPR reverse_iterator
-      rbegin() _GLIBCXX_NOEXCEPT
+      rbegin _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT
       { return reverse_iterator(this->_M_impl._M_finish); }
 
       /**
@@ -1407,7 +1407,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        */
       _GLIBCXX_NODISCARD
       _GLIBCXX26_CONSTEXPR reverse_iterator
-      rend() _GLIBCXX_NOEXCEPT
+      rend _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT
       { return reverse_iterator(this->_M_impl._M_start); }
 
       /**
@@ -1572,7 +1572,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        */
       _GLIBCXX_NODISCARD
       _GLIBCXX26_CONSTEXPR reference
-      operator[](size_type __n) _GLIBCXX_NOEXCEPT _GLIBCXX_PRECONDITION_SUBSCRIPT(__n)
+      operator[] _GLIBCXX_NOT_INVALIDATING(size_type __n) _GLIBCXX_NOEXCEPT _GLIBCXX_PRECONDITION_SUBSCRIPT(__n)
       {
 	__glibcxx_requires_subscript(__n);
 	return this->_M_impl._M_start[difference_type(__n)];
@@ -1623,7 +1623,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        *  function throws out_of_range if the check fails.
        */
       _GLIBCXX26_CONSTEXPR reference
-      at(size_type __n)
+      at _GLIBCXX_NOT_INVALIDATING(size_type __n)
       {
 	_GLIBCXX_CONVEYOR_TRUST_THIS;
 	_M_range_check(__n);
@@ -1655,7 +1655,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        */
       _GLIBCXX_NODISCARD
       _GLIBCXX26_CONSTEXPR reference
-      front() _GLIBCXX_NOEXCEPT _GLIBCXX_PRECONDITION_NONEMPTY()
+      front _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT _GLIBCXX_PRECONDITION_NONEMPTY()
       _GLIBCXX_CONVEYOR_REQUIRES_THIS _GLIBCXX_CONVEYOR_RETURNS_OBJECT
       {
 	__glibcxx_requires_nonempty();
@@ -1681,7 +1681,7 @@ _GLIBCXX_BEGIN_NAMESPACE_CONTAINER
        */
       _GLIBCXX_NODISCARD
       _GLIBCXX26_CONSTEXPR reference
-      back() _GLIBCXX_NOEXCEPT _GLIBCXX_PRECONDITION_NONEMPTY()
+      back _GLIBCXX_NOT_INVALIDATING() _GLIBCXX_NOEXCEPT _GLIBCXX_PRECONDITION_NONEMPTY()
       _GLIBCXX_CONVEYOR_REQUIRES_THIS _GLIBCXX_CONVEYOR_RETURNS_OBJECT
       {
 	__glibcxx_requires_nonempty();
