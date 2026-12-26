@@ -1058,6 +1058,35 @@ profiles_owning_ptr_at_position_p (tree fndecl, unsigned position)
   return false;
 }
 
+static vec<location_t> explicit_dtor_locs;
+
+void
+profiles_record_explicit_dtor_loc (location_t loc)
+{
+  if (loc == UNKNOWN_LOCATION)
+    return;
+  explicit_dtor_locs.safe_push (loc);
+}
+
+bool
+profiles_explicit_dtor_loc_p (location_t loc)
+{
+  if (loc == UNKNOWN_LOCATION || explicit_dtor_locs.is_empty ())
+    return false;
+  const char *f = LOCATION_FILE (loc);
+  int line = LOCATION_LINE (loc);
+  if (!f)
+    return false;
+  for (unsigned i = 0; i < explicit_dtor_locs.length (); ++i)
+    {
+      location_t rec = explicit_dtor_locs[i];
+      const char *rf = LOCATION_FILE (rec);
+      if (rf && LOCATION_LINE (rec) == line && strcmp (f, rf) == 0)
+	return true;
+    }
+  return false;
+}
+
 bool
 profiles_uninit_flavor_at_position_p (tree fndecl, unsigned position,
 				      bool must_init_only)

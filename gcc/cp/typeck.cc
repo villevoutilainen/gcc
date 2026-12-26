@@ -3529,13 +3529,17 @@ finish_class_member_access_expr (cp_expr object, tree name, bool template_p,
      assumed) -- a shape this function's other, compiler-synthesized
      callers (constexpr.cc's ".what()", the range-based for-loop's
      synthesized ".begin()"/".end()") never produce.  */
-  if (TREE_CODE (name) == BIT_NOT_EXPR
-      && (complain & tf_error)
-      && profiles_active_p ("std::invalidation")
-      && !profiles_header_exempt_p (input_location, "std::invalidation"))
-    profiles_diagnostic_at (input_location, "std::invalidation",
-			     "explicit destructor call not permitted "
-			     "under the %<std::invalidation%> profile");
+  if (TREE_CODE (name) == BIT_NOT_EXPR)
+    {
+      if (profiles_active_p ("std::init"))
+	profiles_record_explicit_dtor_loc (input_location);
+      if ((complain & tf_error)
+	  && profiles_active_p ("std::invalidation")
+	  && !profiles_header_exempt_p (input_location, "std::invalidation"))
+	profiles_diagnostic_at (input_location, "std::invalidation",
+				 "explicit destructor call not permitted "
+				 "under the %<std::invalidation%> profile");
+    }
 
   /* If OBJECT is an ObjC class instance, we must obey ObjC access rules.  */
   if (!objc_is_public (object, name))

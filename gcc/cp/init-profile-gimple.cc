@@ -3653,71 +3653,15 @@ ip_life_resolve_target (tree expr, int depth = 0)
   return NULL_TREE;
 }
 
-static bool
-ip_bb_ends_in_clobber_or_resx_p (basic_block bb, tree base, int depth = 0)
-{
-  if (!bb || depth > 3)
-    return false;
-  if (bb == EXIT_BLOCK_PTR_FOR_FN (cfun))
-    return true;
-  for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
-       gsi_next (&gsi))
-    {
-      gimple *s = gsi_stmt (gsi);
-      if (is_gimple_debug (s) || gimple_code (s) == GIMPLE_LABEL)
-	continue;
-      if (gimple_clobber_p (s) && gimple_assign_lhs (s) == base)
-	return true;
-      if (gimple_code (s) == GIMPLE_RESX || gimple_code (s) == GIMPLE_RETURN)
-	return true;
-      return false;
-    }
-  if (single_succ_p (bb))
-    return ip_bb_ends_in_clobber_or_resx_p (single_succ (bb), base, depth + 1);
-  return false;
-}
-
 static tree
 ip_explicit_dtor_target_arg (gcall *call)
 {
   tree fn = gimple_call_fndecl (call);
   if (!fn || !DECL_DESTRUCTOR_P (fn) || gimple_call_num_args (call) < 1)
     return NULL_TREE;
-  tree arg = gimple_call_arg (call, 0);
-  /* Pointer-based explicit destructor call (p->~X()): arg is not &local.  */
-  if (TREE_CODE (arg) != ADDR_EXPR)
-    return arg;
-  /* Local x.~X(): distinguish explicit call from compiler-synthesized
-     scope-exit/EH cleanup, which sits before x = {CLOBBER} / RESX / EXIT.  */
-  tree base = TREE_OPERAND (arg, 0);
-  if (!VAR_P (base))
-    return arg;
-  basic_block bb = gimple_bb (call);
-  if (bb)
-    {
-      edge e;
-      edge_iterator ei;
-      FOR_EACH_EDGE (e, ei, bb->preds)
-	if (e->flags & EDGE_EH)
-	  return NULL_TREE;
-    }
-  gimple_stmt_iterator gsi = gsi_for_stmt (call);
-  gsi_next (&gsi);
-  for (; !gsi_end_p (gsi); gsi_next (&gsi))
-    {
-      gimple *nxt = gsi_stmt (gsi);
-      if (is_gimple_debug (nxt))
-	continue;
-      if (gimple_clobber_p (nxt) && gimple_assign_lhs (nxt) == base)
-	return NULL_TREE;
-      if (gimple_code (nxt) == GIMPLE_RESX || gimple_code (nxt) == GIMPLE_RETURN)
-	return NULL_TREE;
-      return arg;
-    }
-  if (bb && single_succ_p (bb)
-      && ip_bb_ends_in_clobber_or_resx_p (single_succ (bb), base))
+  if (!profiles_explicit_dtor_loc_p (gimple_location (call)))
     return NULL_TREE;
-  return arg;
+  return gimple_call_arg (call, 0);
 }
 
 static bool

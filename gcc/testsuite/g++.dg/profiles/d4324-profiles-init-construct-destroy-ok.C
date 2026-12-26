@@ -61,3 +61,16 @@ ok_branch_both_init (bool b)
   else
     std::construct_at (&x, X{ 2 });
 }
+
+void
+ok_multi_local_destroy_reconstruct ()
+{
+  int other = 0;
+  int arr[4] = { 1, 2, 3, 4 };
+  X x [[uninit]];
+  std::construct_at (&x, X{ 1 });
+  std::destroy_at (&x);
+  std::construct_at (&x, X{ 2 });
+  (void) other;
+  (void) arr;
+}

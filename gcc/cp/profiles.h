@@ -398,4 +398,7 @@ extern bool profiles_not_invalidating_p (tree fndecl);
 extern bool profiles_not_invalidating_at_position_p (tree fndecl,
 						      unsigned position);
 
+extern void profiles_record_explicit_dtor_loc (location_t loc);
+extern bool profiles_explicit_dtor_loc_p (location_t loc);
+
 #endif /* ! GCC_CP_PROFILES_H */
