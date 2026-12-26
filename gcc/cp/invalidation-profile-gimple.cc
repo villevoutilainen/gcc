@@ -3999,6 +3999,50 @@ struct ip_owner_origin
    as "consumed again" for what CE5 and ip_owner_gen_lhs_decl already
    correctly modeled as one single, paired hand-off.  */
 
+static tree
+ip_this_owner_field_p (tree expr)
+{
+  if (!expr || !cfun || !DECL_IOBJ_MEMBER_FUNCTION_P (cfun->decl))
+    return NULL_TREE;
+  if (TREE_CODE (expr) != COMPONENT_REF)
+    return NULL_TREE;
+  tree field = TREE_OPERAND (expr, 1);
+  if (TREE_CODE (field) != FIELD_DECL
+      || TREE_CODE (TREE_TYPE (field)) != POINTER_TYPE
+      || !profiles_owning_ptr_p (field))
+    return NULL_TREE;
+  tree base = TREE_OPERAND (expr, 0);
+  if (TREE_CODE (base) != MEM_REF && TREE_CODE (base) != INDIRECT_REF)
+    return NULL_TREE;
+  tree ptr = TREE_OPERAND (base, 0);
+  tree this_parm = DECL_ARGUMENTS (cfun->decl);
+  if (!this_parm)
+    return NULL_TREE;
+  if (TREE_CODE (ptr) == SSA_NAME)
+    {
+      if (!SSA_NAME_IS_DEFAULT_DEF (ptr) || SSA_NAME_VAR (ptr) != this_parm)
+	return NULL_TREE;
+    }
+  else if (ptr != this_parm)
+    return NULL_TREE;
+  return field;
+}
+
+static bool
+ip_owner_defines_decl_p (gimple *stmt, tree decl)
+{
+  if (TREE_CODE (decl) == FIELD_DECL)
+    {
+      if (is_gimple_assign (stmt) && gimple_assign_single_p (stmt))
+	return ip_this_owner_field_p (gimple_assign_lhs (stmt)) == decl;
+      if (gcall *call = dyn_cast<gcall *> (stmt))
+	return gimple_call_lhs (call)
+	       && ip_this_owner_field_p (gimple_call_lhs (call)) == decl;
+      return false;
+    }
+  return ip_defines_var_p (stmt, decl);
+}
+
 static ip_owner_origin
 ip_owner_resolve_origin (tree t, gimple *point, int depth = 0)
 {
@@ -4081,6 +4125,9 @@ ip_owner_resolve_origin (tree t, gimple *point, int depth = 0)
 				    level up (if any) is what names it.  */
 	}
     }
+
+  if (tree field = ip_this_owner_field_p (t))
+    return { field, true };
 
   tree var = ip_trackable_decl (t);
   if (!var)
@@ -4623,6 +4670,8 @@ ip_owner_stored_into_field_p (gimple *stmt, tree v)
   tree lhs = gimple_assign_lhs (stmt);
   if (TREE_CODE (lhs) != COMPONENT_REF || !profiles_owning_ptr_p (lhs))
     return false;
+  if (ip_this_owner_field_p (lhs) == v)
+    return false;
   return ip_owner_resolve_underlying_decl (gimple_assign_rhs1 (stmt), stmt) == v;
 }
 
@@ -4831,6 +4880,8 @@ ip_owner_consuming_stmt_p (gimple *stmt, tree v, bool fn_return_is_owner)
 static bool
 ip_owner_stmt_reads_decl_p (gimple *stmt, tree v)
 {
+  if (gimple_clobber_p (stmt))
+    return false;
   if (gcall *call = dyn_cast<gcall *> (stmt))
     {
       for (unsigned i = 0; i < gimple_call_num_args (call); ++i)
@@ -4841,11 +4892,21 @@ ip_owner_stmt_reads_decl_p (gimple *stmt, tree v)
     }
   if (is_gimple_assign (stmt) && gimple_assign_single_p (stmt))
     {
-      tree rhs_base = ip_deref_base_decl (gimple_assign_rhs1 (stmt));
+      tree rhs = gimple_assign_rhs1 (stmt);
+      tree lhs = gimple_assign_lhs (stmt);
+      tree rhs_base = ip_deref_base_decl (rhs);
       if (rhs_base && ip_owner_resolve_underlying_decl (rhs_base, stmt) == v)
 	return true;
-      tree lhs_base = ip_deref_base_decl (gimple_assign_lhs (stmt));
-      return lhs_base && ip_owner_resolve_underlying_decl (lhs_base, stmt) == v;
+      if (TREE_CODE (rhs) == MEM_REF || TREE_CODE (rhs) == INDIRECT_REF)
+	if (ip_owner_resolve_underlying_decl (TREE_OPERAND (rhs, 0), stmt) == v)
+	  return true;
+      tree lhs_base = ip_deref_base_decl (lhs);
+      if (lhs_base && ip_owner_resolve_underlying_decl (lhs_base, stmt) == v)
+	return true;
+      if (TREE_CODE (lhs) == MEM_REF || TREE_CODE (lhs) == INDIRECT_REF)
+	if (ip_owner_resolve_underlying_decl (TREE_OPERAND (lhs, 0), stmt) == v)
+	  return true;
+      return false;
     }
   if (gimple_code (stmt) == GIMPLE_RETURN)
     {
@@ -4996,6 +5057,11 @@ ip_owner_block_transfer (basic_block bb, bool in, tree decl,
       gimple *stmt = gsi_stmt (gsi);
       if (!is_parameter && ip_owner_gen_lhs_decl (stmt) == decl)
 	state = true;
+      else if (TREE_CODE (decl) == FIELD_DECL
+	       && ip_owner_defines_decl_p (stmt, decl)
+	       && is_gimple_assign (stmt) && gimple_assign_single_p (stmt)
+	       && ip_owner_arg_null_pointer_p (gimple_assign_rhs1 (stmt)))
+	state = false;
       if (state && ip_owner_consuming_stmt_p (stmt, decl, fn_return_is_owner))
 	state = false;
     }
@@ -5088,7 +5154,8 @@ ip_owner_unwrap_bool_not (tree *op, tree_code code)
    unchanged" premise.  */
 
 static bool
-ip_owner_edge_refined_out (edge e, const auto_vec<bool> &block_out)
+ip_owner_edge_refined_out (edge e, const auto_vec<bool> &block_out,
+			   tree null_refined_decl = NULL_TREE)
 {
   basic_block src = e->src;
   gimple *last = gsi_stmt (gsi_last_bb (src));
@@ -5097,6 +5164,23 @@ ip_owner_edge_refined_out (edge e, const auto_vec<bool> &block_out)
   gcond *c2 = as_a<gcond *> (last);
   tree op2 = gimple_cond_lhs (c2), rhs2 = gimple_cond_rhs (c2);
   tree_code code2 = ip_owner_unwrap_bool_not (&op2, gimple_cond_code (c2));
+  if (null_refined_decl && (code2 == NE_EXPR || code2 == EQ_EXPR))
+    {
+      tree ptr_op = NULL_TREE;
+      if (integer_zerop (rhs2))
+	ptr_op = op2;
+      else if (integer_zerop (op2))
+	ptr_op = rhs2;
+      if (ptr_op
+	  && ip_owner_resolve_underlying_decl (ptr_op, last) == null_refined_decl)
+	{
+	  bool is_null_edge = (code2 == EQ_EXPR)
+	    ? (e->flags & EDGE_TRUE_VALUE) != 0
+	    : (e->flags & EDGE_FALSE_VALUE) != 0;
+	  if (is_null_edge)
+	    return false;
+	}
+    }
   if (TREE_CODE (op2) != SSA_NAME)
     return block_out[src->index];
   bool polarity_true = (e->flags & EDGE_TRUE_VALUE) != 0;
@@ -5168,7 +5252,7 @@ ip_compute_owner_reach_info (function *fun, tree decl, bool is_parameter,
 	  edge e;
 	  edge_iterator ei;
 	  FOR_EACH_EDGE (e, ei, bb->preds)
-	    if (ip_owner_edge_refined_out (e, info->block_out))
+	    if (ip_owner_edge_refined_out (e, info->block_out, decl))
 	      {
 		in = true;
 		break;
@@ -5491,29 +5575,37 @@ ip_check_owner_binding (function *fun, tree decl, bool is_parameter)
     {
       if (e->flags & EDGE_EH)
 	continue;
-      if (ip_owner_edge_refined_out (e, info.block_out))
+      if (ip_owner_edge_refined_out (e, info.block_out, decl))
 	{
 	  leaks_at_exit = true;
 	  break;
 	}
     }
+  location_t leak_loc = (TREE_CODE (decl) == FIELD_DECL)
+			? DECL_SOURCE_LOCATION (fun->decl)
+			: DECL_SOURCE_LOCATION (decl);
   if (leaks_at_exit
-      && !profiles_diagnostic_exempt_p (DECL_SOURCE_LOCATION (decl),
-					 fun->decl, "std::invalidation"))
+      && !profiles_diagnostic_exempt_p (leak_loc, fun->decl,
+					"std::invalidation"))
     {
-      if (decl_marked)
-	profiles_diagnostic_at (DECL_SOURCE_LOCATION (decl), "std::invalidation",
+      if (TREE_CODE (decl) == FIELD_DECL)
+	profiles_diagnostic_at (leak_loc, "std::invalidation",
+		  "%<[[owner]]%> member %qD is never deleted or passed on "
+		  "before destructor %qD returns, under the "
+		  "%<std::invalidation%> profile", decl, fun->decl);
+      else if (decl_marked)
+	profiles_diagnostic_at (leak_loc, "std::invalidation",
 		  "%<[[owner]]%> pointer %qD is never deleted or passed on "
 		  "before the function returns, under the "
 		  "%<std::invalidation%> profile", decl);
       else
-	profiles_diagnostic_at (DECL_SOURCE_LOCATION (decl), "std::invalidation",
+	profiles_diagnostic_at (leak_loc, "std::invalidation",
 		  "the freshly-allocated value assigned to %qD is never "
 		  "deleted or passed on before the function returns, under "
 		  "the %<std::invalidation%> profile", decl);
     }
 
-  /* Leak point 2: DECL is reassigned (ip_defines_var_p) while its
+  /* Leak point 2: DECL is reassigned (ip_owner_defines_decl_p) while its
      current value is still owned-and-unconsumed -- necessary for
      soundness, not optional: without this, 'p = g (); delete p;'
      would look "consumed" by only checking the FINAL value of p,
@@ -5527,7 +5619,7 @@ ip_check_owner_binding (function *fun, tree decl, bool is_parameter)
 	 gsi_next (&gsi))
       {
 	gimple *stmt = gsi_stmt (gsi);
-	if (!ip_defines_var_p (stmt, decl))
+	if (!ip_owner_defines_decl_p (stmt, decl))
 	  continue;
 	if (!is_parameter && ip_owner_gen_lhs_decl (stmt) == decl)
 	  continue;
@@ -5721,6 +5813,20 @@ ip_check_owner_binding (function *fun, tree decl, bool is_parameter)
 static void
 ip_check_owner_consumption (function *fun)
 {
+  if (DECL_DESTRUCTOR_P (fun->decl)
+      && !DECL_DELETING_DESTRUCTOR_P (fun->decl)
+      && (!DECL_CLONED_FUNCTION_P (fun->decl)
+	  || DECL_BASE_DESTRUCTOR_P (fun->decl)))
+    {
+      tree cls = DECL_CONTEXT (fun->decl);
+      if (cls && CLASS_TYPE_P (cls))
+	for (tree f = TYPE_FIELDS (cls); f; f = DECL_CHAIN (f))
+	  if (TREE_CODE (f) == FIELD_DECL
+	      && TREE_CODE (TREE_TYPE (f)) == POINTER_TYPE
+	      && profiles_owning_ptr_p (f))
+	    ip_check_owner_binding (fun, f, /*is_parameter=*/true);
+    }
+
   for (tree parm = DECL_ARGUMENTS (fun->decl); parm; parm = DECL_CHAIN (parm))
     if (TREE_CODE (TREE_TYPE (parm)) == POINTER_TYPE
 	&& profiles_owning_ptr_p (parm))
