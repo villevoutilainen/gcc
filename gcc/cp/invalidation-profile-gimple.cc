@@ -1117,8 +1117,11 @@ ip_call_callee_nests_arg_type_p (gimple *call, tree arg_type)
   if (!fn || !DECL_IOBJ_MEMBER_FUNCTION_P (fn))
     return false;
   tree ctx = DECL_CONTEXT (fn);
-  return ctx && CLASS_TYPE_P (ctx)
-	 && ip_type_structurally_nests_p (ctx, TYPE_MAIN_VARIANT (arg_type));
+  if (!ctx || !CLASS_TYPE_P (ctx))
+    return false;
+  tree main_arg = TYPE_MAIN_VARIANT (arg_type);
+  return TYPE_MAIN_VARIANT (ctx) == main_arg
+	 || ip_type_structurally_nests_p (ctx, main_arg);
 }
 
 static bool
@@ -1144,6 +1147,20 @@ ip_call_argument_escapes_locally_p (tree arg, tree param_type,
 	      && (!ip_type_may_own_storage_p (TREE_TYPE (base))
 		  || ip_call_callee_nests_arg_type_p (call, TREE_TYPE (base))))
 	    return ip_escapes_locally_p (base, call, depth + 1);
+	}
+      if (TREE_CODE (stripped) == SSA_NAME
+	  && SSA_NAME_IS_DEFAULT_DEF (stripped))
+	{
+	  tree base = SSA_NAME_VAR (stripped);
+	  if (base && TREE_CODE (base) == PARM_DECL
+	      && !DECL_BY_REFERENCE (base)
+	      && TYPE_REF_P (TREE_TYPE (base)))
+	    {
+	      tree referent = TREE_TYPE (TREE_TYPE (base));
+	      if (!ip_type_may_own_storage_p (referent)
+		  || ip_call_callee_nests_arg_type_p (call, referent))
+		return false;
+	    }
 	}
     }
   return ip_escapes_locally_p (arg, call, depth + 1);
