@@ -958,9 +958,50 @@ static bool ip_hidden_retslot_contents_escape_locally_p (tree v_ptr,
    an ordinary 'T&' cannot bind an rvalue at all, so it alone is exempt
    from this.  */
 
+static bool ip_type_may_own_storage_p (tree type);
+
+static hash_map<tree, tree> *ip_active_var_blocks = NULL;
+static tree ip_active_target_block = NULL_TREE;
+
+static bool
+ip_block_strictly_inside_p (tree inner_blk, tree outer_blk)
+{
+  if (!inner_blk || !outer_blk || inner_blk == outer_blk)
+    return false;
+  for (tree b = BLOCK_SUPERCONTEXT (inner_blk);
+       b && TREE_CODE (b) == BLOCK;
+       b = BLOCK_SUPERCONTEXT (b))
+    if (b == outer_blk)
+      return true;
+  return false;
+}
+
+static void
+ip_collect_var_blocks (tree blk, hash_map<tree, tree> *map)
+{
+  if (!blk || TREE_CODE (blk) != BLOCK)
+    return;
+  for (tree v = BLOCK_VARS (blk); v; v = DECL_CHAIN (v))
+    if (VAR_P (v) && !is_global_var (v))
+      map->put (v, blk);
+  for (tree sub = BLOCK_SUBBLOCKS (blk); sub; sub = BLOCK_CHAIN (sub))
+    ip_collect_var_blocks (sub, map);
+}
+
 static bool
 ip_local_var_p (tree decl)
 {
+  if (ip_active_target_block)
+    {
+      if (!VAR_P (decl) || is_global_var (decl))
+	return false;
+      if (DECL_ARTIFICIAL (decl) && !DECL_NAME (decl)
+	  && ip_type_may_own_storage_p (TREE_TYPE (decl)))
+	return true;
+      if (tree *bp = ip_active_var_blocks->get (decl))
+	return ip_block_strictly_inside_p (*bp, ip_active_target_block);
+      return false;
+    }
   if (VAR_P (decl))
     return !is_global_var (decl);
   if (TREE_CODE (decl) == PARM_DECL)
@@ -1067,9 +1108,29 @@ ip_type_may_own_storage_p (tree type)
 }
 
 static bool
+ip_call_callee_nests_arg_type_p (gimple *call, tree arg_type)
+{
+  gcall *gc = dyn_cast<gcall *> (call);
+  if (!gc)
+    return false;
+  tree fn = gimple_call_fndecl (gc);
+  if (!fn || !DECL_IOBJ_MEMBER_FUNCTION_P (fn))
+    return false;
+  tree ctx = DECL_CONTEXT (fn);
+  return ctx && CLASS_TYPE_P (ctx)
+	 && ip_type_structurally_nests_p (ctx, TYPE_MAIN_VARIANT (arg_type));
+}
+
+static bool
 ip_call_argument_escapes_locally_p (tree arg, tree param_type,
 				     gimple *call, int depth)
 {
+  if (param_type)
+    {
+      hash_set<tree> visited;
+      if (!ip_type_may_hold_pointer_p (param_type, &visited))
+	return false;
+    }
   if (param_type && TREE_CODE (param_type) == REFERENCE_TYPE
       && (TYPE_REF_IS_RVALUE (param_type)
 	  || CP_TYPE_CONST_P (TREE_TYPE (param_type))))
@@ -1080,7 +1141,8 @@ ip_call_argument_escapes_locally_p (tree arg, tree param_type,
 	{
 	  tree base = TREE_OPERAND (stripped, 0);
 	  if ((VAR_P (base) || TREE_CODE (base) == PARM_DECL)
-	      && !ip_type_may_own_storage_p (TREE_TYPE (base)))
+	      && (!ip_type_may_own_storage_p (TREE_TYPE (base))
+		  || ip_call_callee_nests_arg_type_p (call, TREE_TYPE (base))))
 	    return ip_escapes_locally_p (base, call, depth + 1);
 	}
     }
@@ -1380,6 +1442,17 @@ ip_var_contents_escape_locally_p (tree var, gimple *point, int depth)
     if (!ip_type_may_hold_pointer_p (TREE_TYPE (var), &visited))
       return false; /* Structurally cannot hold a pointer -- nothing to trace.  */
   }
+  static hash_set<tree> *in_progress;
+  if (!in_progress)
+    in_progress = new hash_set<tree>;
+  if (in_progress->add (var))
+    return false;
+  struct guard_t
+  {
+    hash_set<tree> *s;
+    tree v;
+    ~guard_t () { s->remove (v); }
+  } guard { in_progress, var };
   /* Every whole-object write that may reach POINT ...  */
   ip_var_reach_info info;
   ip_compute_var_reach_info (cfun, var, &info);
@@ -2416,6 +2489,365 @@ ip_check_member_init_call (gimple *stmt, tree field, tree enclosing_fndecl)
 		"safe)", field);
       return;
     }
+}
+
+static bool ip_escaping_lvalue_p (tree lhs, int depth);
+
+static bool
+ip_cxa_alloc_exc_ptr_p (tree ptr, int depth = 0)
+{
+  if (!ptr || depth > 8)
+    return false;
+  STRIP_NOPS (ptr);
+  if (TREE_CODE (ptr) != SSA_NAME || SSA_NAME_IS_DEFAULT_DEF (ptr))
+    return false;
+  gimple *def = SSA_NAME_DEF_STMT (ptr);
+  if (gcall *call = dyn_cast<gcall *> (def))
+    {
+      tree fn = gimple_call_fndecl (call);
+      return fn && DECL_NAME (fn)
+	     && strcmp (IDENTIFIER_POINTER (DECL_NAME (fn)),
+			"__cxa_allocate_exception") == 0;
+    }
+  if (is_gimple_assign (def) && gimple_assign_single_p (def))
+    return ip_cxa_alloc_exc_ptr_p (gimple_assign_rhs1 (def), depth + 1);
+  return false;
+}
+
+static bool
+ip_escaping_ptr_p (tree ptr, int depth = 0)
+{
+  if (!ptr || depth > 12)
+    return false;
+  STRIP_NOPS (ptr);
+  if (TREE_CODE (ptr) == POINTER_PLUS_EXPR)
+    return ip_escaping_ptr_p (TREE_OPERAND (ptr, 0), depth + 1);
+  if (TREE_CODE (ptr) == ADDR_EXPR)
+    return ip_escaping_lvalue_p (TREE_OPERAND (ptr, 0), depth + 1);
+  if (VAR_P (ptr))
+    return is_global_var (ptr);
+  if (TREE_CODE (ptr) == PARM_DECL)
+    return !DECL_BY_REFERENCE (ptr);
+  if (TREE_CODE (ptr) == SSA_NAME)
+    {
+      if (SSA_NAME_IS_DEFAULT_DEF (ptr))
+	{
+	  tree v = SSA_NAME_VAR (ptr);
+	  return v && TREE_CODE (v) == PARM_DECL && !DECL_BY_REFERENCE (v);
+	}
+      gimple *def = SSA_NAME_DEF_STMT (ptr);
+      if (is_gimple_assign (def) && gimple_assign_single_p (def))
+	{
+	  tree rhs = gimple_assign_rhs1 (def);
+	  return ip_escaping_ptr_p (rhs, depth + 1)
+		 || ip_escaping_lvalue_p (rhs, depth + 1);
+	}
+      if (gimple_code (def) == GIMPLE_PHI)
+	{
+	  static hash_set<gimple *> *in_progress;
+	  if (!in_progress)
+	    in_progress = new hash_set<gimple *>;
+	  gphi *phi = as_a<gphi *> (def);
+	  if (in_progress->add (phi))
+	    return false;
+	  bool esc = false;
+	  for (unsigned i = 0; i < gimple_phi_num_args (phi) && !esc; ++i)
+	    esc = ip_escaping_ptr_p (gimple_phi_arg_def (phi, i), depth + 1);
+	  in_progress->remove (phi);
+	  return esc;
+	}
+      if (gcall *call = dyn_cast<gcall *> (def))
+	{
+	  tree fn = gimple_call_fndecl (call);
+	  if (fn && DECL_IOBJ_MEMBER_FUNCTION_P (fn)
+	      && !DECL_CONSTRUCTOR_P (fn)
+	      && gimple_call_num_args (call) >= 1)
+	    return ip_escaping_ptr_p (gimple_call_arg (call, 0), depth + 1);
+	}
+    }
+  return false;
+}
+
+static bool
+ip_escaping_lvalue_p (tree lhs, int depth = 0)
+{
+  if (!lhs || depth > 12)
+    return false;
+  tree root = lhs;
+  while (TREE_CODE (root) == COMPONENT_REF
+	 || TREE_CODE (root) == ARRAY_REF
+	 || TREE_CODE (root) == BIT_FIELD_REF
+	 || TREE_CODE (root) == VIEW_CONVERT_EXPR)
+    root = TREE_OPERAND (root, 0);
+  if (VAR_P (root))
+    return is_global_var (root);
+  if (TREE_CODE (root) == MEM_REF || TREE_CODE (root) == INDIRECT_REF)
+    return ip_escaping_ptr_p (TREE_OPERAND (root, 0), depth + 1);
+  return false;
+}
+
+static bool
+ip_lhs_is_throw_slot_p (tree lhs)
+{
+  tree root = lhs;
+  while (TREE_CODE (root) == COMPONENT_REF
+	 || TREE_CODE (root) == ARRAY_REF
+	 || TREE_CODE (root) == BIT_FIELD_REF
+	 || TREE_CODE (root) == VIEW_CONVERT_EXPR)
+    root = TREE_OPERAND (root, 0);
+  return (TREE_CODE (root) == MEM_REF || TREE_CODE (root) == INDIRECT_REF)
+	 && ip_cxa_alloc_exc_ptr_p (TREE_OPERAND (root, 0));
+}
+
+static tree ip_local_ptr_block (tree ptr, hash_map<tree, tree> &var_blocks,
+				int depth = 0);
+
+static tree
+ip_local_lvalue_block (tree lhs, hash_map<tree, tree> &var_blocks)
+{
+  if (!lhs)
+    return NULL_TREE;
+  tree root = lhs;
+  while (TREE_CODE (root) == COMPONENT_REF
+	 || TREE_CODE (root) == ARRAY_REF
+	 || TREE_CODE (root) == BIT_FIELD_REF
+	 || TREE_CODE (root) == VIEW_CONVERT_EXPR)
+    root = TREE_OPERAND (root, 0);
+  if (TREE_CODE (root) == SSA_NAME)
+    root = SSA_NAME_VAR (root);
+  if (!root)
+    return NULL_TREE;
+  if (VAR_P (root) && !is_global_var (root) && !DECL_ARTIFICIAL (root))
+    if (tree *bp = var_blocks.get (root))
+      if (BLOCK_SUBBLOCKS (*bp))
+	return *bp;
+  if (TREE_CODE (root) == MEM_REF || TREE_CODE (root) == INDIRECT_REF)
+    return ip_local_ptr_block (TREE_OPERAND (root, 0), var_blocks);
+  return NULL_TREE;
+}
+
+static tree
+ip_local_ptr_block (tree ptr, hash_map<tree, tree> &var_blocks,
+		    int depth)
+{
+  if (!ptr || depth > 8)
+    return NULL_TREE;
+  STRIP_NOPS (ptr);
+  if (TREE_CODE (ptr) == ADDR_EXPR)
+    return ip_local_lvalue_block (TREE_OPERAND (ptr, 0), var_blocks);
+  if (TREE_CODE (ptr) == SSA_NAME && !SSA_NAME_IS_DEFAULT_DEF (ptr))
+    {
+      gimple *def = SSA_NAME_DEF_STMT (ptr);
+      if (is_gimple_assign (def) && gimple_assign_single_p (def))
+	return ip_local_ptr_block (gimple_assign_rhs1 (def), var_blocks,
+				   depth + 1);
+      if (gcall *call = dyn_cast<gcall *> (def))
+	{
+	  tree fn = gimple_call_fndecl (call);
+	  if (fn && DECL_IOBJ_MEMBER_FUNCTION_P (fn)
+	      && !DECL_CONSTRUCTOR_P (fn)
+	      && gimple_call_num_args (call) >= 1)
+	    return ip_local_ptr_block (gimple_call_arg (call, 0), var_blocks,
+				       depth + 1);
+	}
+    }
+  return NULL_TREE;
+}
+
+struct ip_target_block_guard
+{
+  hash_map<tree, tree> *saved_map;
+  tree saved_blk;
+  ip_target_block_guard (hash_map<tree, tree> *m, tree b)
+    : saved_map (ip_active_var_blocks), saved_blk (ip_active_target_block)
+  {
+    ip_active_var_blocks = m;
+    ip_active_target_block = b;
+  }
+  ~ip_target_block_guard ()
+  {
+    ip_active_var_blocks = saved_map;
+    ip_active_target_block = saved_blk;
+  }
+};
+
+static void
+ip_check_non_return_escapes (function *fun,
+			     const vec<gimple *> &member_init_stmts,
+			     const vec<gimple *> &member_init_call_stmts)
+{
+  hash_map<tree, tree> var_blocks;
+  tree top_blk = DECL_INITIAL (fun->decl);
+  bool has_nested_blocks
+    = top_blk && TREE_CODE (top_blk) == BLOCK && BLOCK_SUBBLOCKS (top_blk);
+  if (has_nested_blocks)
+    ip_collect_var_blocks (top_blk, &var_blocks);
+
+  basic_block bb;
+  FOR_EACH_BB_FN (bb, fun)
+    for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
+	 gsi_next (&gsi))
+      {
+	gimple *stmt = gsi_stmt (gsi);
+	if (gimple_clobber_p (stmt))
+	  continue;
+	if (is_gimple_assign (stmt) && gimple_assign_single_p (stmt))
+	  {
+	    if (member_init_stmts.contains (stmt))
+	      continue;
+	    tree lhs = gimple_assign_lhs (stmt);
+	    tree rhs = gimple_assign_rhs1 (stmt);
+	    bool is_throw = ip_lhs_is_throw_slot_p (lhs);
+	    bool is_fn_esc = !is_throw && ip_escaping_lvalue_p (lhs);
+	    tree dst_blk = (!is_throw && !is_fn_esc && has_nested_blocks)
+			   ? ip_local_lvalue_block (lhs, var_blocks)
+			   : NULL_TREE;
+	    if (!is_throw && !is_fn_esc && !dst_blk)
+	      continue;
+	    hash_set<tree> visited;
+	    if (!ip_type_may_hold_pointer_p (TREE_TYPE (lhs), &visited))
+	      continue;
+	    {
+	      ip_target_block_guard guard (dst_blk ? &var_blocks : NULL,
+					   dst_blk);
+	      if (!ip_escapes_locally_p (rhs, stmt, 0))
+		continue;
+	    }
+	    if (profiles_diagnostic_exempt_p (gimple_location (stmt),
+					      fun->decl, "std::invalidation"))
+	      continue;
+	    if (is_throw)
+	      profiles_diagnostic_at (gimple_location (stmt),
+		"std::invalidation",
+		"throwing a pointer or object that may hold a pointer to a "
+		"local, not permitted under the %<std::invalidation%> profile "
+		"(wrap in %<std::no_dangling%> if this is provably safe)");
+	    else
+	      profiles_diagnostic_at (gimple_location (stmt),
+		"std::invalidation",
+		"storing a pointer or object that may hold a pointer to a "
+		"local into an object that outlives this scope, not permitted "
+		"under the %<std::invalidation%> profile (wrap in "
+		"%<std::no_dangling%> if this is provably safe)");
+	    continue;
+	  }
+	gcall *call = dyn_cast<gcall *> (stmt);
+	if (!call || gimple_call_internal_p (call))
+	  continue;
+	if (ip_no_dangling_call_p (call) || ip_no_escape_call_p (call)
+	    || ip_now_valid_call_p (call))
+	  continue;
+	tree lhs = gimple_call_lhs (call);
+	if (lhs)
+	  {
+	    bool is_throw = ip_lhs_is_throw_slot_p (lhs);
+	    bool is_fn_esc = !is_throw && ip_escaping_lvalue_p (lhs);
+	    tree dst_blk = (!is_throw && !is_fn_esc && has_nested_blocks)
+			   ? ip_local_lvalue_block (lhs, var_blocks)
+			   : NULL_TREE;
+	    if (is_throw || is_fn_esc || dst_blk)
+	      {
+		hash_set<tree> visited;
+		if (ip_type_may_hold_pointer_p (TREE_TYPE (lhs), &visited))
+		  {
+		    bool esc;
+		    {
+		      ip_target_block_guard guard (dst_blk ? &var_blocks : NULL,
+						   dst_blk);
+		      esc = ip_call_escapes_locally_p (call, 0);
+		    }
+		    if (esc && !profiles_diagnostic_exempt_p
+				  (gimple_location (stmt), fun->decl,
+				   "std::invalidation"))
+		      {
+			if (is_throw)
+			  profiles_diagnostic_at (gimple_location (stmt),
+			    "std::invalidation",
+			    "throwing a pointer or object that may hold a "
+			    "pointer to a local, not permitted under the "
+			    "%<std::invalidation%> profile (wrap in "
+			    "%<std::no_dangling%> if this is provably safe)");
+			else
+			  profiles_diagnostic_at (gimple_location (stmt),
+			    "std::invalidation",
+			    "storing a pointer or object that may hold a "
+			    "pointer to a local into an object that outlives "
+			    "this scope, not permitted under the "
+			    "%<std::invalidation%> profile (wrap in "
+			    "%<std::no_dangling%> if this is provably safe)");
+		      }
+		  }
+		continue;
+	      }
+	  }
+	if (member_init_call_stmts.contains (stmt))
+	  continue;
+	tree fndecl = gimple_call_fndecl (call);
+	if (!fndecl || DECL_DESTRUCTOR_P (fndecl)
+	    || gimple_call_num_args (call) < 2)
+	  continue;
+	tree recv = gimple_call_arg (call, 0);
+	bool is_throw_ctor
+	  = DECL_CONSTRUCTOR_P (fndecl) && ip_cxa_alloc_exc_ptr_p (recv);
+	bool is_esc_member
+	  = !is_throw_ctor && DECL_IOBJ_MEMBER_FUNCTION_P (fndecl)
+	    && !DECL_CONST_MEMFUNC_P (fndecl)
+	    && !profiles_not_invalidating_p (fndecl)
+	    && ip_escaping_ptr_p (recv);
+	tree dst_blk
+	  = (!is_throw_ctor && !is_esc_member && has_nested_blocks
+	     && DECL_IOBJ_MEMBER_FUNCTION_P (fndecl)
+	     && !DECL_CONST_MEMFUNC_P (fndecl)
+	     && !profiles_not_invalidating_p (fndecl))
+	    ? ip_local_ptr_block (recv, var_blocks)
+	    : NULL_TREE;
+	if (!is_throw_ctor && !is_esc_member && !dst_blk)
+	  continue;
+	tree recv_class = DECL_CONTEXT (fndecl);
+	if (!recv_class || !TYPE_P (recv_class))
+	  continue;
+	{
+	  hash_set<tree> visited;
+	  if (!ip_type_may_hold_pointer_p (recv_class, &visited))
+	    continue;
+	}
+	tree arg_type = TYPE_ARG_TYPES (TREE_TYPE (fndecl));
+	if (arg_type)
+	  arg_type = TREE_CHAIN (arg_type);
+	bool escapes = false;
+	{
+	  ip_target_block_guard guard (dst_blk ? &var_blocks : NULL, dst_blk);
+	  for (unsigned i = 1; i < gimple_call_num_args (call); ++i,
+	       arg_type = arg_type ? TREE_CHAIN (arg_type) : NULL_TREE)
+	    {
+	      tree param_type
+		= (arg_type && TREE_VALUE (arg_type) != void_type_node)
+		  ? TREE_VALUE (arg_type) : NULL_TREE;
+	      if (ip_call_argument_escapes_locally_p (gimple_call_arg (call, i),
+						      param_type, call, 0))
+		{
+		  escapes = true;
+		  break;
+		}
+	    }
+	}
+	if (!escapes)
+	  continue;
+	if (profiles_diagnostic_exempt_p (gimple_location (stmt),
+					  fun->decl, "std::invalidation"))
+	  continue;
+	if (is_throw_ctor)
+	  profiles_diagnostic_at (gimple_location (stmt), "std::invalidation",
+	    "throwing a pointer or object that may hold a pointer to a local, "
+	    "not permitted under the %<std::invalidation%> profile (wrap in "
+	    "%<std::no_dangling%> if this is provably safe)");
+	else
+	  profiles_diagnostic_at (gimple_location (stmt), "std::invalidation",
+	    "storing a pointer or object that may hold a pointer to a local "
+	    "into an object that outlives this scope, not permitted under the "
+	    "%<std::invalidation%> profile (wrap in %<std::no_dangling%> if "
+	    "this is provably safe)");
+      }
 }
 
 /* Resolve RHS -- either the whole RHS of a single-copy assignment, or
@@ -5464,6 +5896,9 @@ ip_check_function (function *fun)
   for (unsigned i = 0; i < member_init_calls_to_check.length (); ++i)
     ip_check_member_init_call (member_init_calls_to_check[i],
 				member_init_call_fields[i], fun->decl);
+
+  ip_check_non_return_escapes (fun, ref_member_inits_to_check,
+			       member_init_calls_to_check);
 
   if ((mutating_calls.is_empty () || uses.is_empty ())
       && returns_to_check.is_empty ())

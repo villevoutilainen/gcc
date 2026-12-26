@@ -8,12 +8,12 @@ struct QArrayDataPointer {
   int *ptr;
   int *bad () {
     int local = 42;
-    ptr = &local;
+    ptr = &local; // { dg-error "storing a pointer or object" }
     return ptr; // { dg-error "returning a pointer or container" }
   }
   int *bad_copy () {
     int local = 42;
-    ptr = &local;
+    ptr = &local; // { dg-error "storing a pointer or object" }
     int *p = ptr;
     return p; // { dg-error "returning a pointer or container" }
   }
@@ -25,13 +25,13 @@ struct Foo {
 
 int *bad_param (Foo *f) {
   int local = 42;
-  f->ptr = &local;
+  f->ptr = &local; // { dg-error "storing a pointer or object" }
   return f->ptr; // { dg-error "returning a pointer or container" }
 }
 
 int *bad_param_copy (Foo *f) {
   int local = 42;
-  f->ptr = &local;
+  f->ptr = &local; // { dg-error "storing a pointer or object" }
   int *p = f->ptr;
   return p; // { dg-error "returning a pointer or container" }
 }
