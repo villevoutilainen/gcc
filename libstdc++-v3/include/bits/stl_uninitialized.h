@@ -253,7 +253,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
     _GLIBCXX26_CONSTEXPR
     inline _ForwardIterator
     uninitialized_copy(_InputIterator __first, _InputIterator __last,
-		       _ForwardIterator __result)
+		       _ForwardIterator __result _GLIBCXX_MUST_INIT)
     {
       // We can use memcpy to copy the ranges under these conditions:
       //
@@ -415,7 +415,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 	   typename _Tp _GLIBCXX26_ALGO_DEF_VAL_T(_ForwardIterator)>
     _GLIBCXX26_CONSTEXPR
     inline void
-    uninitialized_fill(_ForwardIterator __first, _ForwardIterator __last,
+    uninitialized_fill(_ForwardIterator __first _GLIBCXX_MUST_INIT,
+		       _ForwardIterator __last _GLIBCXX_REF_TO_UNINIT,
 		       const _Tp& __x)
     {
       // We would like to use memset to optimize this loop when possible.
@@ -553,7 +554,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 	   typename _Tp _GLIBCXX26_ALGO_DEF_VAL_T(_ForwardIterator)>
     _GLIBCXX26_CONSTEXPR
     inline _ForwardIterator
-    uninitialized_fill_n(_ForwardIterator __first, _Size __n, const _Tp& __x)
+    uninitialized_fill_n(_ForwardIterator __first _GLIBCXX_REF_TO_UNINIT,
+			 _Size __n, const _Tp& __x)
     {
       // See uninitialized_fill conditions. We also require _Size to be
       // an integer. The standard only requires _Size to be decrementable
@@ -1235,7 +1237,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
     _GLIBCXX26_CONSTEXPR
     inline _ForwardIterator
     uninitialized_copy_n(_InputIterator __first, _Size __n,
-			 _ForwardIterator __result)
+			 _ForwardIterator __result _GLIBCXX_REF_TO_UNINIT)
     { return std::__uninitialized_copy_n(__first, __n, __result,
 					 std::__iter_concept_or_category(__first)); }
 
@@ -1263,8 +1265,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
   template <typename _ForwardIterator>
     _GLIBCXX26_CONSTEXPR
     inline void
-    uninitialized_default_construct(_ForwardIterator __first,
-				    _ForwardIterator __last)
+    uninitialized_default_construct(_ForwardIterator __first _GLIBCXX_MUST_INIT,
+				    _ForwardIterator __last _GLIBCXX_REF_TO_UNINIT)
     {
       std::__uninitialized_default_novalue(__first, __last);
     }
@@ -1279,7 +1281,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
   template <typename _ForwardIterator, typename _Size>
     _GLIBCXX26_CONSTEXPR
     inline _ForwardIterator
-    uninitialized_default_construct_n(_ForwardIterator __first, _Size __count)
+    uninitialized_default_construct_n(_ForwardIterator __first _GLIBCXX_REF_TO_UNINIT,
+				      _Size __count)
     {
       return std::__uninitialized_default_novalue_n(__first, __count);
     }
@@ -1293,8 +1296,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
   template <typename _ForwardIterator>
     _GLIBCXX26_CONSTEXPR
     inline void
-    uninitialized_value_construct(_ForwardIterator __first,
-				  _ForwardIterator __last)
+    uninitialized_value_construct(_ForwardIterator __first _GLIBCXX_MUST_INIT,
+				  _ForwardIterator __last _GLIBCXX_REF_TO_UNINIT)
     {
       return std::__uninitialized_default(__first, __last);
     }
@@ -1309,7 +1312,8 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
   template <typename _ForwardIterator, typename _Size>
     _GLIBCXX26_CONSTEXPR
     inline _ForwardIterator
-    uninitialized_value_construct_n(_ForwardIterator __first, _Size __count)
+    uninitialized_value_construct_n(_ForwardIterator __first _GLIBCXX_REF_TO_UNINIT,
+				    _Size __count)
     {
       return std::__uninitialized_default_n(__first, __count);
     }
@@ -1326,7 +1330,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
     _GLIBCXX26_CONSTEXPR
     inline _ForwardIterator
     uninitialized_move(_InputIterator __first, _InputIterator __last,
-		       _ForwardIterator __result)
+		       _ForwardIterator __result _GLIBCXX_MUST_INIT)
     {
       return std::uninitialized_copy(std::make_move_iterator(__first),
 				     std::make_move_iterator(__last),
@@ -1345,7 +1349,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
     _GLIBCXX26_CONSTEXPR
     inline pair<_InputIterator, _ForwardIterator>
     uninitialized_move_n(_InputIterator __first, _Size __count,
-			 _ForwardIterator __result)
+			 _ForwardIterator __result _GLIBCXX_REF_TO_UNINIT)
     {
       auto __res
 	= std::__uninitialized_copy_n_pair(std::make_move_iterator(__first),

@@ -523,6 +523,37 @@ ip_stmt_is_deferred_init_copy_p (gimple *stmt)
 	 && gimple_call_internal_p (SSA_NAME_DEF_STMT (rhs1), IFN_DEFERRED_INIT);
 }
 
+static bool
+ip_ssa_only_used_in_uninit_param_p (tree ssa)
+{
+  if (!ssa || TREE_CODE (ssa) != SSA_NAME || SSA_NAME_VAR (ssa))
+    return false;
+  imm_use_iterator iter;
+  use_operand_p use_p;
+  bool any = false;
+  FOR_EACH_IMM_USE_FAST (use_p, iter, ssa)
+    {
+      gimple *u = USE_STMT (use_p);
+      if (is_gimple_debug (u))
+	continue;
+      any = true;
+      gcall *c = dyn_cast<gcall *> (u);
+      if (!c)
+	return false;
+      tree fn = gimple_call_fndecl (c);
+      if (!fn)
+	return false;
+      bool matched = false;
+      for (unsigned i = 0; i < gimple_call_num_args (c); ++i)
+	if (gimple_call_arg (c, i) == ssa
+	    && profiles_uninit_flavor_at_position_p (fn, i + 1, false))
+	  matched = true;
+      if (!matched)
+	return false;
+    }
+  return any;
+}
+
 static void
 ip_scan_stmt_for_var (gimple *stmt, ip_addr_taken_scan *s)
 {
@@ -572,7 +603,8 @@ ip_scan_stmt_for_var (gimple *stmt, ip_addr_taken_scan *s)
 		 initializer.  */
 	      tree lhs_var = ip_underlying_var (lhs);
 	      if (!(lhs_var && POINTER_TYPE_P (TREE_TYPE (lhs_var))
-		    && profiles_uninit_pointee_p (lhs_var)))
+		    && profiles_uninit_pointee_p (lhs_var))
+		  && !ip_ssa_only_used_in_uninit_param_p (lhs))
 		s->other_addr_of_stmts.safe_push (stmt);
 	    }
 	  else if (TREE_CODE (r) == ADDR_EXPR

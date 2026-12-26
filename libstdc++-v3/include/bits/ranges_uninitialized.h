@@ -148,7 +148,8 @@ namespace ranges
       requires default_initializable<iter_value_t<_Iter>>
       _GLIBCXX26_CONSTEXPR
       _Iter
-      operator()(_Iter __first, _Sent __last) const
+      operator()(_Iter __first _GLIBCXX_MUST_INIT,
+		 _Sent __last _GLIBCXX_REF_TO_UNINIT) const
       {
 	using _ValueType = remove_reference_t<iter_reference_t<_Iter>>;
 	if constexpr (is_trivially_default_constructible_v<_ValueType>)
@@ -167,7 +168,7 @@ namespace ranges
       requires default_initializable<range_value_t<_Range>>
       _GLIBCXX26_CONSTEXPR
       borrowed_iterator_t<_Range>
-      operator()(_Range&& __r) const
+      operator()(_Range&& __r _GLIBCXX_MUST_INIT) const
       {
 	_GLIBCXX_CONVEYOR_TRUST(__r);
 	return (*this)(ranges::begin(__r), ranges::end(__r));
@@ -183,7 +184,8 @@ namespace ranges
       requires default_initializable<iter_value_t<_Iter>>
       _GLIBCXX26_CONSTEXPR
       _Iter
-      operator()(_Iter __first, iter_difference_t<_Iter> __n) const
+      operator()(_Iter __first _GLIBCXX_REF_TO_UNINIT,
+		 iter_difference_t<_Iter> __n) const
       {
 	using _ValueType = remove_reference_t<iter_reference_t<_Iter>>;
 	if constexpr (is_trivially_default_constructible_v<_ValueType>)
@@ -209,7 +211,8 @@ namespace ranges
       requires default_initializable<iter_value_t<_Iter>>
       _GLIBCXX26_CONSTEXPR
       _Iter
-      operator()(_Iter __first, _Sent __last) const
+      operator()(_Iter __first _GLIBCXX_MUST_INIT,
+		 _Sent __last _GLIBCXX_REF_TO_UNINIT) const
       {
 	using _ValueType = remove_reference_t<iter_reference_t<_Iter>>;
 	if constexpr (is_trivially_default_constructible_v<_ValueType>
@@ -229,7 +232,7 @@ namespace ranges
       requires default_initializable<range_value_t<_Range>>
       _GLIBCXX26_CONSTEXPR
       borrowed_iterator_t<_Range>
-      operator()(_Range&& __r) const
+      operator()(_Range&& __r _GLIBCXX_MUST_INIT) const
       {
 	_GLIBCXX_CONVEYOR_TRUST(__r);
 	return (*this)(ranges::begin(__r), ranges::end(__r));
@@ -245,7 +248,8 @@ namespace ranges
       requires default_initializable<iter_value_t<_Iter>>
       _GLIBCXX26_CONSTEXPR
       _Iter
-      operator()(_Iter __first, iter_difference_t<_Iter> __n) const
+      operator()(_Iter __first _GLIBCXX_REF_TO_UNINIT,
+		 iter_difference_t<_Iter> __n) const
       {
 	using _ValueType = remove_reference_t<iter_reference_t<_Iter>>;
 	if constexpr (is_trivially_default_constructible_v<_ValueType>
@@ -277,7 +281,8 @@ namespace ranges
       _GLIBCXX26_CONSTEXPR
       uninitialized_copy_result<_Iter, _Out>
       operator()(_Iter __ifirst, _ISent __ilast,
-		 _Out __ofirst, _OSent __olast) const
+		 _Out __ofirst _GLIBCXX_MUST_INIT,
+		 _OSent __olast _GLIBCXX_REF_TO_UNINIT) const
       {
 	using _OutType = remove_reference_t<iter_reference_t<_Out>>;
 	if constexpr (sized_sentinel_for<_ISent, _Iter>
@@ -311,7 +316,7 @@ namespace ranges
       _GLIBCXX26_CONSTEXPR
       uninitialized_copy_result<borrowed_iterator_t<_IRange>,
 				borrowed_iterator_t<_ORange>>
-      operator()(_IRange&& __inr, _ORange&& __outr) const
+      operator()(_IRange&& __inr, _ORange&& __outr _GLIBCXX_MUST_INIT) const
       {
 	_GLIBCXX_CONVEYOR_TRUST(__inr);
 	_GLIBCXX_CONVEYOR_TRUST(__outr);
@@ -333,7 +338,8 @@ namespace ranges
       _GLIBCXX26_CONSTEXPR
       uninitialized_copy_n_result<_Iter, _Out>
       operator()(_Iter __ifirst, iter_difference_t<_Iter> __n,
-		 _Out __ofirst, _Sent __olast) const
+		 _Out __ofirst _GLIBCXX_REF_TO_UNINIT,
+		 _Sent __olast _GLIBCXX_REF_TO_UNINIT) const
       {
 	using _OutType = remove_reference_t<iter_reference_t<_Out>>;
 	if constexpr (sized_sentinel_for<_Sent, _Out>
@@ -373,7 +379,8 @@ namespace ranges
       _GLIBCXX26_CONSTEXPR
       uninitialized_move_result<_Iter, _Out>
       operator()(_Iter __ifirst, _ISent __ilast,
-		 _Out __ofirst, _OSent __olast) const
+		 _Out __ofirst _GLIBCXX_MUST_INIT,
+		 _OSent __olast _GLIBCXX_REF_TO_UNINIT) const
       {
 	using _OutType = remove_reference_t<iter_reference_t<_Out>>;
 	if constexpr (sized_sentinel_for<_ISent, _Iter>
@@ -411,7 +418,7 @@ namespace ranges
       _GLIBCXX26_CONSTEXPR
       uninitialized_move_result<borrowed_iterator_t<_IRange>,
 				borrowed_iterator_t<_ORange>>
-      operator()(_IRange&& __inr, _ORange&& __outr) const
+      operator()(_IRange&& __inr, _ORange&& __outr _GLIBCXX_MUST_INIT) const
       {
 	_GLIBCXX_CONVEYOR_TRUST(__inr);
 	_GLIBCXX_CONVEYOR_TRUST(__outr);
@@ -434,7 +441,8 @@ namespace ranges
       _GLIBCXX26_CONSTEXPR
       uninitialized_move_n_result<_Iter, _Out>
       operator()(_Iter __ifirst, iter_difference_t<_Iter> __n,
-		 _Out __ofirst, _Sent __olast) const
+		 _Out __ofirst _GLIBCXX_REF_TO_UNINIT,
+		 _Sent __olast _GLIBCXX_REF_TO_UNINIT) const
       {
 	using _OutType = remove_reference_t<iter_reference_t<_Out>>;
 	if constexpr (sized_sentinel_for<_Sent, _Out>
@@ -473,7 +481,8 @@ namespace ranges
       requires constructible_from<iter_value_t<_Iter>, const _Tp&>
       _GLIBCXX26_CONSTEXPR
       _Iter
-      operator()(_Iter __first, _Sent __last, const _Tp& __x) const
+      operator()(_Iter __first _GLIBCXX_MUST_INIT,
+		 _Sent __last _GLIBCXX_REF_TO_UNINIT, const _Tp& __x) const
       {
 	using _ValueType = remove_reference_t<iter_reference_t<_Iter>>;
 	if constexpr (is_trivially_constructible_v<_ValueType, const _Tp&>
@@ -494,7 +503,7 @@ namespace ranges
       requires constructible_from<range_value_t<_Range>, const _Tp&>
       _GLIBCXX26_CONSTEXPR
       borrowed_iterator_t<_Range>
-      operator()(_Range&& __r, const _Tp& __x) const
+      operator()(_Range&& __r _GLIBCXX_MUST_INIT, const _Tp& __x) const
       {
 	_GLIBCXX_CONVEYOR_TRUST(__r);
 	return (*this)(ranges::begin(__r), ranges::end(__r), __x);
@@ -510,7 +519,8 @@ namespace ranges
       requires constructible_from<iter_value_t<_Iter>, const _Tp&>
       _GLIBCXX26_CONSTEXPR
       _Iter
-      operator()(_Iter __first, iter_difference_t<_Iter> __n,
+      operator()(_Iter __first _GLIBCXX_REF_TO_UNINIT,
+		 iter_difference_t<_Iter> __n,
 		 const _Tp& __x) const
       {
 	using _ValueType = remove_reference_t<iter_reference_t<_Iter>>;
