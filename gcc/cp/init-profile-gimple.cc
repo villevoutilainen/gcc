@@ -2941,9 +2941,12 @@ ip_call_returns_uninit_flavored_p (gcall *call, function *fun,
   tree callee = gimple_call_fndecl (call);
   if (!callee)
     return false;
+  /* P4416R0 [new.syn] Note: operator new carries [[ref_to_uninit]] for direct
+     calls, while new-expressions are governed by whether their initializer
+     leaves part of the object uninitialized (ip_uninit_new_alloc_p).  */
+  if (DECL_IS_OPERATOR_NEW_P (callee))
+    return ip_uninit_new_alloc_p (call, fun);
   if (profiles_uninit_pointee_p (callee))
-    return true;
-  if (ip_uninit_new_alloc_p (call, fun))
     return true;
   if (DECL_IOBJ_MEMBER_FUNCTION_P (callee) && !DECL_CONSTRUCTOR_P (callee)
       && gimple_call_num_args (call) >= 1)
@@ -3053,6 +3056,24 @@ ip_arg_is_direct_addr_expr_p (tree arg)
    false for a non-pointer argument -- both sides agree with no
    mismatch, without needing to know the parameter's type at all.  */
 
+static bool
+ip_dealloc_fn_p (tree fn)
+{
+  if (!fn)
+    return false;
+  if (DECL_IS_OPERATOR_DELETE_P (fn))
+    return true;
+  tree id = DECL_NAME (fn);
+  if (!id)
+    return false;
+  if (id_equal (id, "deallocate"))
+    return true;
+  if (id_equal (id, "free")
+      && (decl_in_std_namespace_p (fn) || CP_DECL_CONTEXT (fn) == global_namespace))
+    return true;
+  return false;
+}
+
 static void
 ip_check_call_flavor_consistency (gimple *stmt, tree enclosing_fndecl,
 				   function *fun, ip_flavor_reach_cache *cache)
@@ -3060,7 +3081,7 @@ ip_check_call_flavor_consistency (gimple *stmt, tree enclosing_fndecl,
   if (gimple_code (stmt) != GIMPLE_CALL)
     return;
   tree callee = gimple_call_fndecl (stmt);
-  if (!callee || DECL_IS_OPERATOR_DELETE_P (callee))
+  if (!callee || ip_dealloc_fn_p (callee))
     return;
 
   unsigned nargs = gimple_call_num_args (stmt);
@@ -3691,7 +3712,7 @@ ip_life_stmt_reads_target_p (gimple *stmt, tree target)
 	  || ip_destroy_target_arg (call))
 	return false;
       tree fn = gimple_call_fndecl (call);
-      if (fn && DECL_DESTRUCTOR_P (fn))
+      if (fn && (DECL_DESTRUCTOR_P (fn) || ip_dealloc_fn_p (fn)))
 	return false;
       if (fn && decl_in_std_namespace_p (fn)
 	  && (id_equal (DECL_NAME (fn), "now_init")
@@ -3699,6 +3720,8 @@ ip_life_stmt_reads_target_p (gimple *stmt, tree target)
 	return false;
       for (unsigned i = 0; i < gimple_call_num_args (call); ++i)
 	{
+	  if (fn && profiles_uninit_flavor_at_position_p (fn, i + 1, false))
+	    continue;
 	  tree a = gimple_call_arg (call, i);
 	  if (a == target || ip_life_resolve_target (a) == target)
 	    return true;

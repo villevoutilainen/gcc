@@ -193,7 +193,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 #if __cpp_constexpr_dynamic_alloc // >= C++20
       [[nodiscard,__gnu__::__always_inline__]]
       constexpr _Tp*
-      allocate(size_t __n)
+      allocate _GLIBCXX_REF_TO_UNINIT (size_t __n)
       {
 # if __cpp_concepts
 	if constexpr (requires { sizeof(_Tp); })

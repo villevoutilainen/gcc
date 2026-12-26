@@ -388,7 +388,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
        *  Calls @c a.allocate(n)
       */
       _GLIBCXX_NODISCARD static _GLIBCXX20_CONSTEXPR pointer
-      allocate(_Alloc& __a, size_type __n)
+      allocate _GLIBCXX_REF_TO_UNINIT (_Alloc& __a, size_type __n)
       { return __a.allocate(__n); }
 
       /**
@@ -403,7 +403,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
        *  well-formed, otherwise returns @c a.allocate(n)
       */
       _GLIBCXX_NODISCARD static _GLIBCXX20_CONSTEXPR pointer
-      allocate(_Alloc& __a, size_type __n, const_void_pointer __hint)
+      allocate _GLIBCXX_REF_TO_UNINIT (_Alloc& __a, size_type __n, const_void_pointer __hint)
       {
 	if constexpr (__has_allocate_hint<_Alloc, size_type, const_void_pointer>)
 	  return __a.allocate(__n, __hint);
@@ -645,7 +645,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       */
       [[__nodiscard__,__gnu__::__always_inline__]]
       static _GLIBCXX20_CONSTEXPR pointer
-      allocate(allocator_type& __a, size_type __n)
+      allocate _GLIBCXX_REF_TO_UNINIT (allocator_type& __a, size_type __n)
       { return __a.allocate(__n); }
 
       /**
@@ -660,7 +660,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       */
       [[__nodiscard__,__gnu__::__always_inline__]]
       static _GLIBCXX20_CONSTEXPR pointer
-      allocate(allocator_type& __a, size_type __n,
+      allocate _GLIBCXX_REF_TO_UNINIT (allocator_type& __a, size_type __n,
 	       [[maybe_unused]] const_void_pointer __hint)
       {
 #if __cplusplus <= 201703L
