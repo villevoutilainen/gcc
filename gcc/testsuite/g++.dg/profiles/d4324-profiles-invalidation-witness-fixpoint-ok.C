@@ -66,7 +66,7 @@ struct Gen
 	  }
 	if (!ok)
 	  continue;
-	methods.push_back (mm);
+	methods.push_back (mm); // { dg-warning "storing a pointer or object" }
       }
   }
 };

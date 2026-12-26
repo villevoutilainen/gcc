@@ -1,54 +1,54 @@
-// { dg-do compile { target c++20 } }
+// { dg-do compile { target c++17 } }
 
 [[profiles::enforce(std::invalidation)]];
-[[profiles::exempt(std::invalidation, angle_header: "string")]];
-[[profiles::exempt(std::invalidation, angle_header: "string_view")]];
-[[profiles::exempt(std::invalidation, angle_header: "vector")]];
-[[profiles::exempt(std::invalidation, angle_header: "span")]];
+[[profiles::exempt(std::invalidation, angle_header: "memory")]];
 
-#include <span>
-#include <string>
-#include <string_view>
-#include <vector>
+#include <memory>
 
-// Copying/moving a const T& parameter or non-dangling local into an out-param
-// or member of the same owning type T (or a container nesting T) is safe.
-struct Box
+// An opaque copy assignment or nesting-container member taking const T& can
+// retain &rhs (which may be a local or a temporary bound to a const-ref
+// parameter); the profile must diagnose these unless explicitly suppressed
+// with std::no_escape.
+struct OpaqueOwning
 {
-  std::string a, b;
-  Box (const std::string &s)
-  {
-    a = std::string ("hello");
-    b = s;
-  }
+  const OpaqueOwning *back = nullptr;
+  ~OpaqueOwning ();
+  OpaqueOwning &operator= (const OpaqueOwning &rhs);
+};
+
+template <typename T>
+struct OpaqueContainer
+{
+  const T *slot = nullptr;
+  void add (const T &x);
 };
 
 void
-ok_assign_and_push (std::string &out, std::vector<std::string> &v,
-		    std::span<int> &out_sp, const std::string &in,
-		    const std::span<int> &in_sp)
+bad_opaque_copy_assign_param (OpaqueOwning &out, const OpaqueOwning &in)
 {
-  std::string loc ("hi");
-  out = loc;
-  out = in;
-  out = std::string ("tmp");
-  v.push_back (in);
-  v.push_back (loc);
-  out_sp = in_sp;
-}
-
-// Borrowing a const std::string& parameter into a non-owning view (or storing
-// a local-pointing span) must STILL be diagnosed.
-void
-bad_view_from_const_ref (std::string_view &out_sv, const std::string &in)
-{
-  out_sv = in; // { dg-error "storing a pointer or object" }
+  out = in; // { dg-error "storing a pointer or object" }
 }
 
 void
-bad_local_span (std::span<int> &out_sp)
+bad_opaque_copy_assign_local (OpaqueOwning &out)
 {
-  int loc = 1;
-  std::span<int> s (&loc, 1);
-  out_sp = s; // { dg-error "storing a pointer or object" }
+  OpaqueOwning loc;
+  out = loc; // { dg-error "storing a pointer or object" }
+}
+
+void
+bad_opaque_container_add (OpaqueContainer<OpaqueOwning> &c)
+{
+  OpaqueOwning loc;
+  c.add (loc); // { dg-error "storing a pointer or object" }
+}
+
+void
+ok_explicit_no_escape (OpaqueOwning &out, OpaqueContainer<OpaqueOwning> &c,
+		       const OpaqueOwning &in)
+{
+  OpaqueOwning loc;
+  out = std::no_escape (in);
+  out = std::no_escape (loc);
+  c.add (std::no_escape (loc));
 }

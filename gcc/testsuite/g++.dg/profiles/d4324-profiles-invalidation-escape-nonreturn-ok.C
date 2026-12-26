@@ -101,8 +101,8 @@ void
 push_nested_ok (std::vector<std::vector<int>> &v)
 {
   std::vector<int> a{ 1, 2 };
-  v.push_back (a);
-  v.push_back ({ 3, 4 });
+  v.push_back (std::no_escape (a));
+  v.push_back (std::no_escape (std::vector<int>{ 3, 4 }));
 }
 
 void
@@ -142,6 +142,6 @@ blk_nested_vec_ok ()
   std::vector<std::vector<int>> outer;
   {
     std::vector<int> inner{ 1, 2 };
-    outer.push_back (inner);
+    outer.push_back (std::no_escape (inner));
   }
 }

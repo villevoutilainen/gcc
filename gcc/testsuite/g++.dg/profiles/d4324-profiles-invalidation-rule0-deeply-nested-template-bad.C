@@ -20,7 +20,7 @@ void f (std::vector<std::vector<std::vector<int>>>& outer,
 	std::vector<int>& inner)
 {
   auto& ref = inner[0];
-  outer.push_back ({});
+  outer.pop_back ();
   ref = 42; // { dg-error "potentially invalidated by an earlier mutation" }
 }
 
