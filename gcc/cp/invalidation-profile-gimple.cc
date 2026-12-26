@@ -4043,39 +4043,57 @@ ip_owner_defines_decl_p (gimple *stmt, tree decl)
   return ip_defines_var_p (stmt, decl);
 }
 
+static tree
+ip_owner_addr_of_deref_base (tree t)
+{
+  if (!t)
+    return NULL_TREE;
+  STRIP_NOPS (t);
+  if (TREE_CODE (t) != ADDR_EXPR)
+    return NULL_TREE;
+  tree inner = TREE_OPERAND (t, 0);
+  while (TREE_CODE (inner) == COMPONENT_REF
+	 || TREE_CODE (inner) == ARRAY_REF
+	 || TREE_CODE (inner) == BIT_FIELD_REF
+	 || TREE_CODE (inner) == VIEW_CONVERT_EXPR)
+    inner = TREE_OPERAND (inner, 0);
+  if (TREE_CODE (inner) == MEM_REF || TREE_CODE (inner) == INDIRECT_REF)
+    return TREE_OPERAND (inner, 0);
+  return NULL_TREE;
+}
+
 static ip_owner_origin
 ip_owner_resolve_origin (tree t, gimple *point, int depth = 0)
 {
   if (depth > 16)
     return { NULL_TREE, false };
 
+  if (tree deref_base = ip_owner_addr_of_deref_base (t))
+    return ip_owner_resolve_origin (deref_base, point, depth + 1);
+
   gimple *def_stmt = ip_resolve_defining_stmt (t, point);
 
-  if (def_stmt && is_gimple_assign (def_stmt) && gimple_assign_single_p (def_stmt))
+  if (def_stmt && is_gimple_assign (def_stmt))
     {
-      tree hop_lhs = ip_trackable_decl (gimple_assign_lhs (def_stmt));
-      if (hop_lhs && profiles_owning_ptr_p (hop_lhs))
-	return { hop_lhs, true };
-      ip_owner_origin inner
-	= ip_owner_resolve_origin (gimple_assign_rhs1 (def_stmt), def_stmt,
-				    depth + 1);
-      if (inner.decl)
-	return inner;
-      if (!inner.genuine)
-	return { NULL_TREE, false };
-      /* The chain bottomed out at a fresh source with no named decl of
-	 its own yet (an anonymous-to-anonymous copy chain -- confirmed
-	 to occur for real: an SSA temp crossing a try/finally region
-	 boundary, the implicit EH cleanup a 'new'-expression's own
-	 lowering wraps its store in, gets an extra anonymous copy of
-	 this shape).  T's own named variable, if it has one, is the
-	 first name to capture it, and becomes the canonical origin --
-	 but genuineness itself must keep propagating regardless of
-	 whether T happens to have one: an intermediate anonymous hop
-	 (T itself also unnamed) is not a reason to give up, only a
-	 reason to keep VAR as NULL_TREE one level further up.  */
-      tree var = ip_trackable_decl (t);
-      return { var, true };
+      tree_code code = gimple_assign_rhs_code (def_stmt);
+      if (code == POINTER_PLUS_EXPR || CONVERT_EXPR_CODE_P (code))
+	return ip_owner_resolve_origin (gimple_assign_rhs1 (def_stmt),
+					def_stmt, depth + 1);
+      if (gimple_assign_single_p (def_stmt))
+	{
+	  tree hop_lhs = ip_trackable_decl (gimple_assign_lhs (def_stmt));
+	  if (hop_lhs && profiles_owning_ptr_p (hop_lhs))
+	    return { hop_lhs, true };
+	  ip_owner_origin inner
+	    = ip_owner_resolve_origin (gimple_assign_rhs1 (def_stmt), def_stmt,
+				       depth + 1);
+	  if (inner.decl)
+	    return inner;
+	  if (!inner.genuine)
+	    return { NULL_TREE, false };
+	  tree var = ip_trackable_decl (t);
+	  return { var, true };
+	}
     }
 
   if (def_stmt && gimple_code (def_stmt) == GIMPLE_CALL)
@@ -4878,6 +4896,113 @@ ip_owner_consuming_stmt_p (gimple *stmt, tree v, bool fn_return_is_owner)
    condition's own operands.  */
 
 static bool
+ip_owner_expr_may_alias_decl_p (tree t, tree v, gimple *point, int depth = 0)
+{
+  if (!t || depth > 12)
+    return false;
+  if (ip_owner_resolve_underlying_decl (t, point) == v)
+    return true;
+  if (tree deref_base = ip_owner_addr_of_deref_base (t))
+    return ip_owner_expr_may_alias_decl_p (deref_base, v, point, depth + 1);
+
+  STRIP_NOPS (t);
+  if (TREE_CODE (t) == COMPONENT_REF || TREE_CODE (t) == ADDR_EXPR)
+    {
+      tree obj = (TREE_CODE (t) == ADDR_EXPR) ? TREE_OPERAND (t, 0) : t;
+      tree target_field = (TREE_CODE (t) == COMPONENT_REF)
+			  ? TREE_OPERAND (t, 1) : NULL_TREE;
+      if (target_field && profiles_owning_ptr_p (target_field))
+	return false;
+      tree root = obj;
+      while (TREE_CODE (root) == COMPONENT_REF
+	     || TREE_CODE (root) == ARRAY_REF
+	     || TREE_CODE (root) == BIT_FIELD_REF
+	     || TREE_CODE (root) == VIEW_CONVERT_EXPR)
+	root = TREE_OPERAND (root, 0);
+      if (VAR_P (root) && !is_global_var (root)
+	  && CLASS_TYPE_P (TREE_TYPE (root)))
+	{
+	  basic_block bb;
+	  FOR_EACH_BB_FN (bb, cfun)
+	    for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
+		 gsi_next (&gsi))
+	      {
+		gimple *s = gsi_stmt (gsi);
+		if (s == point || gimple_clobber_p (s)
+		    || !ip_stmt_may_reach_p (s, point))
+		  continue;
+		if (!is_gimple_assign (s) || !gimple_assign_single_p (s))
+		  continue;
+		tree slhs = gimple_assign_lhs (s);
+		if (TREE_CODE (slhs) != COMPONENT_REF)
+		  continue;
+		if (ip_object_root (slhs) != root)
+		  continue;
+		tree f = TREE_OPERAND (slhs, 1);
+		if (profiles_owning_ptr_p (f))
+		  continue;
+		if (target_field && f != target_field)
+		  continue;
+		if (ip_owner_expr_may_alias_decl_p (gimple_assign_rhs1 (s),
+						    v, s, depth + 1))
+		  return true;
+	      }
+	}
+      return false;
+    }
+
+  if (TREE_CODE (t) == SSA_NAME && !SSA_NAME_IS_DEFAULT_DEF (t))
+    {
+      gimple *def = SSA_NAME_DEF_STMT (t);
+      if (gimple_code (def) == GIMPLE_PHI)
+	{
+	  static hash_set<gimple *> *in_progress;
+	  if (!in_progress)
+	    in_progress = new hash_set<gimple *>;
+	  gphi *phi = as_a<gphi *> (def);
+	  if (in_progress->add (phi))
+	    return false;
+	  bool aliased = false;
+	  for (unsigned i = 0; i < gimple_phi_num_args (phi) && !aliased; ++i)
+	    aliased = ip_owner_expr_may_alias_decl_p (gimple_phi_arg_def (phi, i),
+						      v, point, depth + 1);
+	  in_progress->remove (phi);
+	  return aliased;
+	}
+      if (is_gimple_assign (def))
+	{
+	  tree_code code = gimple_assign_rhs_code (def);
+	  if (gimple_assign_single_p (def) || code == POINTER_PLUS_EXPR
+	      || CONVERT_EXPR_CODE_P (code))
+	    {
+	      tree hop_lhs = ip_trackable_decl (gimple_assign_lhs (def));
+	      if (hop_lhs && hop_lhs != v && profiles_owning_ptr_p (hop_lhs))
+		return false;
+	      return ip_owner_expr_may_alias_decl_p (gimple_assign_rhs1 (def),
+						     v, def, depth + 1);
+	    }
+	}
+    }
+  return false;
+}
+
+static tree
+ip_deref_mem_base (tree expr)
+{
+  if (!expr)
+    return NULL_TREE;
+  tree root = expr;
+  while (TREE_CODE (root) == COMPONENT_REF
+	 || TREE_CODE (root) == ARRAY_REF
+	 || TREE_CODE (root) == BIT_FIELD_REF
+	 || TREE_CODE (root) == VIEW_CONVERT_EXPR)
+    root = TREE_OPERAND (root, 0);
+  if (TREE_CODE (root) == MEM_REF || TREE_CODE (root) == INDIRECT_REF)
+    return TREE_OPERAND (root, 0);
+  return NULL_TREE;
+}
+
+static bool
 ip_owner_stmt_reads_decl_p (gimple *stmt, tree v)
 {
   if (gimple_clobber_p (stmt))
@@ -4885,8 +5010,7 @@ ip_owner_stmt_reads_decl_p (gimple *stmt, tree v)
   if (gcall *call = dyn_cast<gcall *> (stmt))
     {
       for (unsigned i = 0; i < gimple_call_num_args (call); ++i)
-	if (ip_owner_resolve_underlying_decl (gimple_call_arg (call, i), call)
-	    == v)
+	if (ip_owner_expr_may_alias_decl_p (gimple_call_arg (call, i), v, call))
 	  return true;
       return false;
     }
@@ -4894,24 +5018,27 @@ ip_owner_stmt_reads_decl_p (gimple *stmt, tree v)
     {
       tree rhs = gimple_assign_rhs1 (stmt);
       tree lhs = gimple_assign_lhs (stmt);
+      if (TREE_CODE (rhs) == COMPONENT_REF
+	  && DECL_VIRTUAL_P (TREE_OPERAND (rhs, 1)))
+	return false;
       tree rhs_base = ip_deref_base_decl (rhs);
-      if (rhs_base && ip_owner_resolve_underlying_decl (rhs_base, stmt) == v)
+      if (rhs_base && ip_owner_expr_may_alias_decl_p (rhs_base, v, stmt))
 	return true;
-      if (TREE_CODE (rhs) == MEM_REF || TREE_CODE (rhs) == INDIRECT_REF)
-	if (ip_owner_resolve_underlying_decl (TREE_OPERAND (rhs, 0), stmt) == v)
+      if (tree mb = ip_deref_mem_base (rhs))
+	if (ip_owner_expr_may_alias_decl_p (mb, v, stmt))
 	  return true;
       tree lhs_base = ip_deref_base_decl (lhs);
-      if (lhs_base && ip_owner_resolve_underlying_decl (lhs_base, stmt) == v)
+      if (lhs_base && ip_owner_expr_may_alias_decl_p (lhs_base, v, stmt))
 	return true;
-      if (TREE_CODE (lhs) == MEM_REF || TREE_CODE (lhs) == INDIRECT_REF)
-	if (ip_owner_resolve_underlying_decl (TREE_OPERAND (lhs, 0), stmt) == v)
+      if (tree mb = ip_deref_mem_base (lhs))
+	if (ip_owner_expr_may_alias_decl_p (mb, v, stmt))
 	  return true;
       return false;
     }
   if (gimple_code (stmt) == GIMPLE_RETURN)
     {
       tree retval = gimple_return_retval (as_a<greturn *> (stmt));
-      return retval && ip_owner_resolve_underlying_decl (retval, stmt) == v;
+      return retval && ip_owner_expr_may_alias_decl_p (retval, v, stmt);
     }
   return false;
 }
@@ -5839,7 +5966,7 @@ ip_check_owner_consumption (function *fun)
 	 gsi_next (&gsi))
       {
 	tree d = ip_owner_gen_lhs_decl (gsi_stmt (gsi));
-	if (!d)
+	if (!d || (is_global_var (d) && profiles_owning_ptr_p (d)))
 	  continue;
 	bool seen = false;
 	for (unsigned i = 0; i < local_decls.length (); ++i)
