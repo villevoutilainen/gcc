@@ -3405,6 +3405,277 @@ ip_check_destroy_calls (function *fun)
     }
 }
 
+static bool
+ip_expr_refers_to_param_p (tree expr, tree parm, gimple *point, int depth = 0)
+{
+  if (!expr || depth > 12)
+    return false;
+  STRIP_NOPS (expr);
+  if (expr == parm)
+    return true;
+  if (TREE_CODE (expr) == POINTER_PLUS_EXPR)
+    return ip_expr_refers_to_param_p (TREE_OPERAND (expr, 0), parm, point,
+				      depth + 1);
+  if (TREE_CODE (expr) == ADDR_EXPR
+      || TREE_CODE (expr) == COMPONENT_REF
+      || TREE_CODE (expr) == ARRAY_REF
+      || TREE_CODE (expr) == BIT_FIELD_REF
+      || TREE_CODE (expr) == VIEW_CONVERT_EXPR
+      || TREE_CODE (expr) == MEM_REF
+      || TREE_CODE (expr) == INDIRECT_REF)
+    return ip_expr_refers_to_param_p (TREE_OPERAND (expr, 0), parm, point,
+				      depth + 1);
+  if (TREE_CODE (expr) == SSA_NAME)
+    {
+      if (SSA_NAME_IS_DEFAULT_DEF (expr))
+	return SSA_NAME_VAR (expr) == parm;
+      gimple *def = SSA_NAME_DEF_STMT (expr);
+      if (is_gimple_assign (def))
+	{
+	  tree_code code = gimple_assign_rhs_code (def);
+	  if (gimple_assign_single_p (def) || code == POINTER_PLUS_EXPR
+	      || CONVERT_EXPR_CODE_P (code))
+	    return ip_expr_refers_to_param_p (gimple_assign_rhs1 (def), parm,
+					      def, depth + 1);
+	}
+      else if (gimple_code (def) == GIMPLE_PHI)
+	{
+	  static hash_set<gimple *> *in_progress;
+	  if (!in_progress)
+	    in_progress = new hash_set<gimple *>;
+	  gphi *phi = as_a<gphi *> (def);
+	  if (in_progress->add (phi))
+	    return false;
+	  bool hit = false;
+	  for (unsigned i = 0; i < gimple_phi_num_args (phi) && !hit; ++i)
+	    hit = ip_expr_refers_to_param_p (gimple_phi_arg_def (phi, i),
+					     parm, point, depth + 1);
+	  in_progress->remove (phi);
+	  return hit;
+	}
+      else if (gcall *call = dyn_cast<gcall *> (def))
+	{
+	  tree fn = gimple_call_fndecl (call);
+	  if (fn && DECL_IOBJ_MEMBER_FUNCTION_P (fn)
+	      && !DECL_CONSTRUCTOR_P (fn)
+	      && gimple_call_num_args (call) >= 1)
+	    return ip_expr_refers_to_param_p (gimple_call_arg (call, 0), parm,
+					      call, depth + 1);
+	}
+      return false;
+    }
+  if (VAR_P (expr) && !is_global_var (expr))
+    {
+      if (gimple *w = ip_nearest_write_before (expr, point))
+	{
+	  if (is_gimple_assign (w) && gimple_assign_single_p (w))
+	    return ip_expr_refers_to_param_p (gimple_assign_rhs1 (w), parm, w,
+					      depth + 1);
+	  if (gcall *call = dyn_cast<gcall *> (w))
+	    {
+	      tree fn = gimple_call_fndecl (call);
+	      if (fn && DECL_IOBJ_MEMBER_FUNCTION_P (fn)
+		  && !DECL_CONSTRUCTOR_P (fn)
+		  && gimple_call_num_args (call) >= 1)
+		return ip_expr_refers_to_param_p (gimple_call_arg (call, 0),
+						  parm, call, depth + 1);
+	    }
+	}
+    }
+  return false;
+}
+
+static bool
+ip_lhs_writes_through_param_p (tree lhs, tree parm, gimple *point)
+{
+  if (!lhs || lhs == parm)
+    return false;
+  if (TREE_CODE (lhs) == SSA_NAME)
+    return false;
+  return ip_expr_refers_to_param_p (lhs, parm, point);
+}
+
+static void
+ip_diagnose_not_invalidating_violation (gimple *stmt, function *fun,
+					tree parm, bool is_this)
+{
+  if (profiles_diagnostic_exempt_p (gimple_location (stmt), fun->decl,
+				    "std::invalidation"))
+    return;
+  if (is_this)
+    profiles_diagnostic_at (gimple_location (stmt), "std::invalidation",
+      "invalidating operation on %<*this%> in %<[[not_invalidating]]%> "
+      "member function %qD, not permitted under the %<std::invalidation%> "
+      "profile", fun->decl);
+  else
+    profiles_diagnostic_at (gimple_location (stmt), "std::invalidation",
+      "invalidating operation on %<[[not_invalidating]]%> parameter %qD, "
+      "not permitted under the %<std::invalidation%> profile", parm);
+}
+
+static bool ip_owner_delete_call_shape_p (gcall *call);
+
+static void
+ip_check_not_invalidating_param (function *fun, tree parm, bool is_this)
+{
+  basic_block bb;
+  FOR_EACH_BB_FN (bb, fun)
+    for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
+	 gsi_next (&gsi))
+      {
+	gimple *stmt = gsi_stmt (gsi);
+	if (gimple_clobber_p (stmt))
+	  continue;
+	if (is_gimple_assign (stmt) && gimple_assign_single_p (stmt))
+	  {
+	    tree lhs = gimple_assign_lhs (stmt);
+	    tree rhs = gimple_assign_rhs1 (stmt);
+	    if (ip_lhs_writes_through_param_p (lhs, parm, stmt))
+	      {
+		hash_set<tree> visited;
+		if (ip_type_may_hold_pointer_p (TREE_TYPE (lhs), &visited))
+		  {
+		    ip_diagnose_not_invalidating_violation (stmt, fun, parm,
+							    is_this);
+		    continue;
+		  }
+	      }
+	    if (profiles_owning_ptr_p (lhs)
+		&& ip_expr_refers_to_param_p (rhs, parm, stmt))
+	      {
+		ip_diagnose_not_invalidating_violation (stmt, fun, parm,
+							is_this);
+		continue;
+	      }
+	    continue;
+	  }
+	gcall *call = dyn_cast<gcall *> (stmt);
+	if (!call || gimple_call_internal_p (call)
+	    || ip_no_dangling_call_p (call) || ip_no_escape_call_p (call)
+	    || ip_now_valid_call_p (call))
+	  continue;
+
+	if (ip_owner_delete_call_shape_p (call)
+	    && gimple_call_num_args (call) >= 1
+	    && ip_expr_refers_to_param_p (gimple_call_arg (call, 0), parm, call))
+	  {
+	    ip_diagnose_not_invalidating_violation (stmt, fun, parm, is_this);
+	    continue;
+	  }
+	if (tree dtarg = ip_destroy_call_target_arg (call))
+	  {
+	    if (ip_expr_refers_to_param_p (dtarg, parm, call))
+	      ip_diagnose_not_invalidating_violation (stmt, fun, parm, is_this);
+	    continue;
+	  }
+
+	bool via_virtual = false;
+	tree fndecl = gimple_call_fndecl (call);
+	if (!fndecl)
+	  {
+	    fndecl = ip_virtual_call_declared_target (call);
+	    via_virtual = fndecl != NULL_TREE;
+	  }
+	if (!fndecl)
+	  {
+	    tree fntype = gimple_call_fntype (call);
+	    tree arg_type = fntype ? TYPE_ARG_TYPES (fntype) : NULL_TREE;
+	    bool bad = false;
+	    for (unsigned i = 0; i < gimple_call_num_args (call); ++i,
+		 arg_type = arg_type ? TREE_CHAIN (arg_type) : NULL_TREE)
+	      {
+		tree pt = (arg_type && TREE_VALUE (arg_type) != void_type_node)
+			  ? TREE_VALUE (arg_type) : NULL_TREE;
+		bool is_const_ref_or_ptr
+		  = pt && (TREE_CODE (pt) == POINTER_TYPE
+			   || TREE_CODE (pt) == REFERENCE_TYPE)
+		    && TYPE_READONLY (TREE_TYPE (pt));
+		if (is_const_ref_or_ptr)
+		  continue;
+		if (pt && TREE_CODE (pt) != POINTER_TYPE
+		    && TREE_CODE (pt) != REFERENCE_TYPE)
+		  {
+		    hash_set<tree> visited;
+		    if (!ip_type_may_hold_pointer_p (pt, &visited))
+		      continue;
+		  }
+		if (ip_expr_refers_to_param_p (gimple_call_arg (call, i),
+					       parm, call))
+		  {
+		    bad = true;
+		    break;
+		  }
+	      }
+	    if (bad)
+	      ip_diagnose_not_invalidating_violation (stmt, fun, parm, is_this);
+	    continue;
+	  }
+
+	bool bad = false;
+	if (ip_call_assumed_mutating_p (fndecl, via_virtual)
+	    && gimple_call_num_args (call) >= 1
+	    && ip_expr_refers_to_param_p (gimple_call_arg (call, 0), parm, call))
+	  bad = true;
+
+	if (!bad)
+	  {
+	    tree arg_type = TYPE_ARG_TYPES (TREE_TYPE (fndecl));
+	    unsigned first_arg = 0;
+	    if (DECL_IOBJ_MEMBER_FUNCTION_P (fndecl))
+	      {
+		first_arg = 1;
+		if (arg_type)
+		  arg_type = TREE_CHAIN (arg_type);
+	      }
+	    for (unsigned i = first_arg;
+		 i < gimple_call_num_args (call) && arg_type
+		 && TREE_VALUE (arg_type) != void_type_node;
+		 ++i, arg_type = TREE_CHAIN (arg_type))
+	      {
+		tree pt = TREE_VALUE (arg_type);
+		bool is_owner_sink
+		  = !via_virtual
+		    && profiles_owning_ptr_at_position_p (fndecl, i + 1);
+		bool is_mut_param
+		  = (TREE_CODE (pt) == POINTER_TYPE
+		     || TREE_CODE (pt) == REFERENCE_TYPE)
+		    && !TYPE_READONLY (TREE_TYPE (pt))
+		    && (via_virtual
+			|| !profiles_not_invalidating_at_position_p (fndecl,
+								     i + 1));
+		if (!is_owner_sink && !is_mut_param)
+		  continue;
+		if (ip_expr_refers_to_param_p (gimple_call_arg (call, i),
+					       parm, call))
+		  {
+		    bad = true;
+		    break;
+		  }
+	      }
+	  }
+	if (bad)
+	  ip_diagnose_not_invalidating_violation (stmt, fun, parm, is_this);
+      }
+}
+
+static void
+ip_check_not_invalidating_body (function *fun)
+{
+  tree fndecl = fun->decl;
+  if (DECL_IOBJ_MEMBER_FUNCTION_P (fndecl)
+      && profiles_not_invalidating_p (fndecl)
+      && DECL_ARGUMENTS (fndecl))
+    ip_check_not_invalidating_param (fun, DECL_ARGUMENTS (fndecl),
+				     /*is_this=*/true);
+
+  tree parm = DECL_IOBJ_MEMBER_FUNCTION_P (fndecl)
+	      ? DECL_CHAIN (DECL_ARGUMENTS (fndecl))
+	      : DECL_ARGUMENTS (fndecl);
+  for (; parm; parm = DECL_CHAIN (parm))
+    if (lookup_attribute ("not_invalidating", DECL_ATTRIBUTES (parm)))
+      ip_check_not_invalidating_param (fun, parm, /*is_this=*/false);
+}
+
 static void
 ip_collect_mutations (gcall *call, vec<ip_mutation> *out)
 {
@@ -6470,6 +6741,7 @@ ip_check_function (function *fun)
 			       member_init_calls_to_check);
 
   ip_check_destroy_calls (fun);
+  ip_check_not_invalidating_body (fun);
 
   if ((mutating_calls.is_empty () || uses.is_empty ())
       && returns_to_check.is_empty ())
