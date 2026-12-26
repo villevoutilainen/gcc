@@ -13030,8 +13030,10 @@ grokfndecl (tree ctype,
     unsigned pos = 1;
     for (t = parms; t; t = DECL_CHAIN (t), ++pos)
       {
-	if (TREE_CODE (TREE_TYPE (t)) != POINTER_TYPE
-	    && TREE_CODE (TREE_TYPE (t)) != REFERENCE_TYPE)
+	if (!dependent_type_p (TREE_TYPE (t))
+	    && TREE_CODE (TREE_TYPE (t)) != POINTER_TYPE
+	    && TREE_CODE (TREE_TYPE (t)) != REFERENCE_TYPE
+	    && !CLASS_TYPE_P (TREE_TYPE (t)))
 	  continue;
 	bool must_init
 	  = lookup_attribute ("must_init", DECL_ATTRIBUTES (t)) != NULL_TREE;

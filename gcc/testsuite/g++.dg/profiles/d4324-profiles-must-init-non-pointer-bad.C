@@ -5,4 +5,4 @@
 // type" -- a plain by-value parameter is still rejected.
 // { dg-do compile { target c++11 } }
 
-void f (int x [[must_init]]); // { dg-error "only supported on a pointer- or reference-typed parameter" }
+void f (int x [[must_init]]); // { dg-error "only supported on a parameter of pointer, reference, or class type" }

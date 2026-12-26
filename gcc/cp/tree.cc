@@ -5884,24 +5884,29 @@ handle_ref_to_uninit_attribute (tree *node, tree name, tree, int,
   if (TREE_CODE (*node) == FUNCTION_DECL)
     {
       tree ret_type = TREE_TYPE (TREE_TYPE (*node));
-      if (TREE_CODE (ret_type) != POINTER_TYPE
-	  && TREE_CODE (ret_type) != REFERENCE_TYPE)
+      if (!dependent_type_p (ret_type)
+	  && TREE_CODE (ret_type) != POINTER_TYPE
+	  && TREE_CODE (ret_type) != REFERENCE_TYPE
+	  && !CLASS_TYPE_P (ret_type))
 	{
 	  error_at (input_location,
-		    "%qE only supported on a function returning a pointer "
-		    "or reference, under the %<std::init%> profile", name);
+		    "%qE only supported on a function returning a pointer, "
+		    "reference, or class type, under the %<std::init%> profile",
+		    name);
 	  *no_add_attrs = true;
 	}
       return NULL_TREE;
     }
   if ((TREE_CODE (*node) != PARM_DECL && !VAR_P (*node)
        && TREE_CODE (*node) != FIELD_DECL)
-      || (TREE_CODE (TREE_TYPE (*node)) != POINTER_TYPE
-	  && TREE_CODE (TREE_TYPE (*node)) != REFERENCE_TYPE))
+      || (!dependent_type_p (TREE_TYPE (*node))
+	  && TREE_CODE (TREE_TYPE (*node)) != POINTER_TYPE
+	  && TREE_CODE (TREE_TYPE (*node)) != REFERENCE_TYPE
+	  && !CLASS_TYPE_P (TREE_TYPE (*node))))
     {
       error_at (input_location,
-		"%qE only supported on a pointer- or reference-typed "
-		"parameter, variable, or non-static data member, or a "
+		"%qE only supported on a parameter, variable, or non-static "
+		"data member of pointer, reference, or class type, or a "
 		"function returning one", name);
       *no_add_attrs = true;
       return NULL_TREE;
@@ -5956,12 +5961,14 @@ handle_must_init_attribute (tree *node, tree name, tree, int,
 			     bool *no_add_attrs)
 {
   if (TREE_CODE (*node) != PARM_DECL
-      || (TREE_CODE (TREE_TYPE (*node)) != POINTER_TYPE
-	  && TREE_CODE (TREE_TYPE (*node)) != REFERENCE_TYPE))
+      || (!dependent_type_p (TREE_TYPE (*node))
+	  && TREE_CODE (TREE_TYPE (*node)) != POINTER_TYPE
+	  && TREE_CODE (TREE_TYPE (*node)) != REFERENCE_TYPE
+	  && !CLASS_TYPE_P (TREE_TYPE (*node))))
     {
       error_at (input_location,
-		"%qE only supported on a pointer- or reference-typed "
-		"parameter", name);
+		"%qE only supported on a parameter of pointer, reference, "
+		"or class type", name);
       *no_add_attrs = true;
       return NULL_TREE;
     }

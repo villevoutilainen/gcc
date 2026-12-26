@@ -611,6 +611,13 @@ ip_scan_stmt_for_var (gimple *stmt, ip_addr_taken_scan *s)
 		   VAR is actually [[uninit]] here, matching the
 		   parameter's flavor; nothing more to do.  */
 		;
+	      else if (callee && DECL_CONSTRUCTOR_P (callee)
+		       && i >= 1 && gimple_call_num_args (stmt) >= 1
+		       && TREE_CODE (gimple_call_arg (stmt, 0)) == ADDR_EXPR
+		       && ip_underlying_var (TREE_OPERAND (gimple_call_arg (stmt, 0), 0))
+		       && CLASS_TYPE_P (TREE_TYPE (ip_underlying_var (TREE_OPERAND (gimple_call_arg (stmt, 0), 0))))
+		       && profiles_uninit_pointee_p (ip_underlying_var (TREE_OPERAND (gimple_call_arg (stmt, 0), 0))))
+		;
 	      else
 		s->other_addr_of_stmts.safe_push (stmt);
 	    }
@@ -2511,19 +2518,22 @@ ip_arg_uninit_flavored_p (tree arg, function *fun, gimple *at_stmt,
 }
 
 static bool
+ip_ref_flavor_type_p (tree t)
+{
+  return t && (POINTER_TYPE_P (t) || CLASS_TYPE_P (t));
+}
+
+static bool
+ip_call_returns_uninit_flavored_p (gcall *call, function *fun,
+				   ip_flavor_reach_cache *cache, int depth);
+
+static bool
 ip_arg_uninit_flavored_p_1 (tree arg, int depth, function *fun,
 			     gimple *at_stmt, ip_flavor_reach_cache *cache)
 {
   if (depth > 16)
-    return false; /* Defensive recursion guard; never expected to trigger
-		      in practice (see the GIMPLE_PHI case below for the
-		      only way a cycle could even arise).  */
-  /* Only a pointer can refer to [[uninit]] memory.  Without this, an
-     'int' merged from zeros ('# result_1 = PHI <0, value_2>' with
-     'value_2 = 0') was flavored: ip_arg_null_pointer_p takes any
-     integer zero for a null pointer, so the GIMPLE_PHI case below
-     skipped every incoming value and answered true vacuously.  */
-  if (!POINTER_TYPE_P (TREE_TYPE (arg)))
+    return false;
+  if (!ip_ref_flavor_type_p (TREE_TYPE (arg)))
     return false;
   if (TREE_CODE (arg) == ADDR_EXPR)
     {
@@ -2636,13 +2646,8 @@ ip_arg_uninit_flavored_p_1 (tree arg, int depth, function *fun,
 	 [[ref_to_uninit]] on its own return for exactly this reason
 	 (<utility>'s own definition), needing no special case here.  */
       if (def && gimple_code (def) == GIMPLE_CALL)
-	{
-	  gcall *call = as_a<gcall *> (def);
-	  tree callee = gimple_call_fndecl (call);
-	  if (callee)
-	    return profiles_uninit_pointee_p (callee);
-	  return false;
-	}
+	return ip_call_returns_uninit_flavored_p (as_a<gcall *> (def), fun,
+						  cache, depth + 1);
       /* Or, if ARG's own reaching definition is a GIMPLE_PHI -- the
 	 shape multiple 'return expr;' statements in the same function
 	 take once the compiler unifies them into one canonical exit
@@ -2678,44 +2683,67 @@ ip_arg_uninit_flavored_p_1 (tree arg, int depth, function *fun,
       tree var = SSA_NAME_VAR (arg);
       if (var
 	  && (VAR_P (var) || TREE_CODE (var) == PARM_DECL)
-	  && POINTER_TYPE_P (TREE_TYPE (var)))
+	  && ip_ref_flavor_type_p (TREE_TYPE (var)))
 	return profiles_uninit_pointee_p (var);
       return false;
     }
-  /* A bare COMPONENT_REF (a field read BY VALUE, e.g. 'this->elem' or
-     'mem.elem') -- the shape a [[ref_to_uninit]]-flavored pointer FIELD's
-     read produces once the SSA_NAME branch above has peeled off its
-     anonymous load temporary ('_1 = this_2(D)->elem; now_init (_1);').
-     Checks the innermost FIELD_DECL's own [[ref_to_uninit]]/[[must_init]]
-     attribute directly, exactly like the VAR_DECL/PARM_DECL fallback just
-     below does for a plain variable -- this is the field's own declared
-     POINTER FLAVOR, unrelated to the ADDR_EXPR (COMPONENT_REF) case above
-     (which answers a different question: whether the OBJECT is still
-     [[uninit]], DAA-based via ip_currently_uninit_p). Works for any
-     field-chain depth ('this->mem.elem') for free, with no recursion:
-     COMPONENT_REF's operand 1 is always the innermost field regardless of
-     how deeply operand 0 itself nests ('a.b.c' is COMPONENT_REF
-     (COMPONENT_REF (a, b), c) -- operand 1 is always 'c').  */
   if (TREE_CODE (arg) == COMPONENT_REF)
     {
       tree field = TREE_OPERAND (arg, 1);
-      if (POINTER_TYPE_P (TREE_TYPE (field)))
+      if (ip_ref_flavor_type_p (TREE_TYPE (field)))
 	return profiles_uninit_pointee_p (field);
       return false;
     }
-  /* A bare VAR_DECL/PARM_DECL (not wrapped in an SSA_NAME at all) --
-     the shape a memory-resident pointer variable's read produces, e.g.
-     a global/namespace-scope variable (never is_gimple_reg regardless
-     of its own scalar-ness, since its value can be observed/modified
-     from outside this function's own CFG) or a local whose address is
-     taken elsewhere in the function.  Confirmed directly: a [[ref_to_
-     uninit]]-marked GLOBAL pointer passed as a call argument was
-     silently treated as unflavored before this branch existed, purely
-     because it happens to reach this function as 'src' itself rather
-     than as 'SSA_NAME_VAR (src_N)'.  */
   if ((VAR_P (arg) || TREE_CODE (arg) == PARM_DECL)
-      && POINTER_TYPE_P (TREE_TYPE (arg)))
-    return profiles_uninit_pointee_p (arg);
+      && ip_ref_flavor_type_p (TREE_TYPE (arg)))
+    {
+      if (VAR_P (arg) && DECL_ARTIFICIAL (arg) && !DECL_NAME (arg) && fun)
+	{
+	  basic_block bb;
+	  FOR_EACH_BB_FN (bb, fun)
+	    for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
+		 gsi_next (&gsi))
+	      {
+		gimple *s = gsi_stmt (gsi);
+		if (is_gimple_assign (s) && gimple_assign_single_p (s)
+		    && gimple_assign_lhs (s) == arg)
+		  return ip_arg_uninit_flavored_p_1 (gimple_assign_rhs1 (s),
+						     depth + 1, fun, s, cache);
+		if (gcall *c = dyn_cast<gcall *> (s))
+		  if (gimple_call_lhs (c) == arg)
+		    return ip_call_returns_uninit_flavored_p (c, fun, cache,
+							      depth + 1);
+	      }
+	}
+      return profiles_uninit_pointee_p (arg);
+    }
+  return false;
+}
+
+static bool
+ip_call_returns_uninit_flavored_p (gcall *call, function *fun,
+				   ip_flavor_reach_cache *cache, int depth)
+{
+  if (!call || depth > 16)
+    return false;
+  tree callee = gimple_call_fndecl (call);
+  if (!callee)
+    return false;
+  if (profiles_uninit_pointee_p (callee))
+    return true;
+  if (DECL_IOBJ_MEMBER_FUNCTION_P (callee) && !DECL_CONSTRUCTOR_P (callee)
+      && gimple_call_num_args (call) >= 1)
+    {
+      tree ret_type = TREE_TYPE (TREE_TYPE (callee));
+      if (!ip_ref_flavor_type_p (ret_type))
+	return false;
+      tree recv = gimple_call_arg (call, 0);
+      STRIP_NOPS (recv);
+      if (TREE_CODE (recv) == ADDR_EXPR)
+	recv = TREE_OPERAND (recv, 0);
+      if (ip_arg_uninit_flavored_p_1 (recv, depth + 1, fun, call, cache))
+	return true;
+    }
   return false;
 }
 
@@ -2822,24 +2850,40 @@ ip_check_call_flavor_consistency (gimple *stmt, tree enclosing_fndecl,
     return;
 
   unsigned nargs = gimple_call_num_args (stmt);
+  bool ctor_for_uninit_class = false;
+  if (DECL_CONSTRUCTOR_P (callee) && nargs >= 1)
+    {
+      tree recv = gimple_call_arg (stmt, 0);
+      STRIP_NOPS (recv);
+      if (TREE_CODE (recv) == ADDR_EXPR)
+	{
+	  tree rvar = ip_underlying_var (TREE_OPERAND (recv, 0));
+	  if (rvar && CLASS_TYPE_P (TREE_TYPE (rvar))
+	      && profiles_uninit_pointee_p (rvar))
+	    ctor_for_uninit_class = true;
+	}
+    }
   for (unsigned i = 0; i < nargs; ++i)
     {
+      if (i == 0 && DECL_IOBJ_MEMBER_FUNCTION_P (callee))
+	continue;
+      if (ctor_for_uninit_class)
+	continue;
       tree arg = gimple_call_arg (stmt, i);
       if (ip_arg_null_pointer_p (arg))
 	continue;
-      /* std::construct_at's own first argument is deliberately exempt
-	 from this check in EITHER direction: its real signature has no
-	 [[ref_to_uninit]]/[[must_init]] of its own (see ip_construct_
-	 at_call_p's own comment for why it can't), so a flavored
-	 argument there is not a mismatch to report -- ip_scan_stmt_for_
-	 var separately recognizes this exact call as initializing
-	 whatever that argument traces back to.  */
       if (i == 0 && ip_construct_at_call_p (as_a<gcall *> (stmt)))
 	continue;
       bool param_flavor
 	= profiles_uninit_flavor_at_position_p (callee, i + 1,
 						 /*must_init_only=*/false);
       bool arg_flavor = ip_arg_uninit_flavored_p (arg, fun, stmt, cache);
+      if (!arg_flavor && TREE_CODE (arg) == ADDR_EXPR)
+	{
+	  tree inner = TREE_OPERAND (arg, 0);
+	  if (CLASS_TYPE_P (TREE_TYPE (inner)))
+	    arg_flavor = ip_arg_uninit_flavored_p (inner, fun, stmt, cache);
+	}
 
       if (profiles_diagnostic_exempt_p (gimple_location (stmt),
 					enclosing_fndecl, "std::init"))
@@ -2887,32 +2931,28 @@ ip_check_call_flavor_consistency (gimple *stmt, tree enclosing_fndecl,
      the shape this block exists for.  */
   tree lhs = gimple_call_lhs (stmt);
   tree lhs_var = lhs ? ip_underlying_var (lhs) : NULL_TREE;
-  if (lhs_var && POINTER_TYPE_P (TREE_TYPE (lhs_var)))
+  if (lhs_var && ip_ref_flavor_type_p (TREE_TYPE (lhs_var)))
     {
       bool dst_flavor = profiles_uninit_pointee_p (lhs_var);
-      /* std::now_uninit's own call is itself exactly this
-	 direct-LHS shape (it's an always-inline template, so its own
-	 call is never routed through an intermediate SSA temp either --
-	 confirmed via -fdump-tree-ssa: 'p = std::now_uninit<void*>
-	 (_1);' directly) -- correctly caught here with no special case,
-	 since its own return carries [[ref_to_uninit]] directly
-	 (<utility>'s own definition), same as any other flavored-
-	 returning function CALLEE_FLAVOR already checks below.  */
-      bool callee_flavor = profiles_uninit_pointee_p (callee);
+      bool callee_flavor
+	= ip_call_returns_uninit_flavored_p (as_a<gcall *> (stmt), fun,
+					     cache, 0);
       if (dst_flavor != callee_flavor
 	  && !profiles_diagnostic_exempt_p (gimple_location (stmt),
 					     enclosing_fndecl, "std::init"))
 	{
+	  const char *kind = POINTER_TYPE_P (TREE_TYPE (lhs_var))
+			     ? "a pointer" : "an object";
 	  if (callee_flavor)
 	    profiles_diagnostic_at (gimple_location (stmt), "std::init",
-		      "assigning a pointer marked %<[[ref_to_uninit]]%> into "
-		      "a pointer not marked %<[[ref_to_uninit]]%>, under the "
-		      "%<std::init%> profile");
+		      "assigning %s marked %<[[ref_to_uninit]]%> into "
+		      "%s not marked %<[[ref_to_uninit]]%>, under the "
+		      "%<std::init%> profile", kind, kind);
 	  else
 	    profiles_diagnostic_at (gimple_location (stmt), "std::init",
-		      "assigning a pointer not marked %<[[ref_to_uninit]]%> "
-		      "into a pointer marked %<[[ref_to_uninit]]%>, under "
-		      "the %<std::init%> profile");
+		      "assigning %s not marked %<[[ref_to_uninit]]%> "
+		      "into %s marked %<[[ref_to_uninit]]%>, under the "
+		      "%<std::init%> profile", kind, kind);
 	}
     }
 }
@@ -2991,6 +3031,15 @@ ip_check_return_flavor_consistency (gimple *stmt, tree enclosing_fndecl,
   if (ip_return_flavor_exempt_p (enclosing_fndecl))
     return;
   bool fn_flavor = profiles_uninit_pointee_p (enclosing_fndecl);
+  if (TREE_CODE (retval) == RESULT_DECL
+      && CLASS_TYPE_P (TREE_TYPE (retval)))
+    {
+      /* Class-typed return values are written to <retval> by a prior
+	 assignment or call; ip_check_assign_flavor_consistency and
+	 ip_check_call_flavor_consistency check that write directly against
+	 enclosing_fndecl's return flavor.  */
+      return;
+    }
   tree retval_decl = ip_resolve_underlying_decl (retval);
   if (!fn_flavor && retval_decl && TREE_CODE (retval_decl) == PARM_DECL
       && lookup_attribute ("must_init", DECL_ATTRIBUTES (retval_decl)) != NULL_TREE)
@@ -3070,15 +3119,63 @@ ip_check_assign_flavor_consistency (gimple *stmt, tree enclosing_fndecl,
 				     function *fun,
 				     ip_flavor_reach_cache *cache)
 {
-  if (!is_gimple_assign (stmt) || !gimple_assign_single_p (stmt))
+  if (!is_gimple_assign (stmt) || !gimple_assign_single_p (stmt)
+      || gimple_clobber_p (stmt))
     return;
   tree lhs = gimple_assign_lhs (stmt);
-  if (!POINTER_TYPE_P (TREE_TYPE (lhs)))
+  tree rhs = gimple_assign_rhs1 (stmt);
+  /* Dereference read through a [[ref_to_uninit]] pointer/reference obtained
+     from a [[ref_to_uninit]] class object (e.g. 'int x = sp[0];' or
+     'int x = *up;'): reading the uninitialized element is ill-formed under
+     P4416R0 [profiles.init.ref] p1.  */
+  if ((TREE_CODE (rhs) == MEM_REF || TREE_CODE (rhs) == INDIRECT_REF)
+      && TREE_CODE (TREE_OPERAND (rhs, 0)) == SSA_NAME
+      && !SSA_NAME_IS_DEFAULT_DEF (TREE_OPERAND (rhs, 0))
+      && gimple_code (SSA_NAME_DEF_STMT (TREE_OPERAND (rhs, 0))) == GIMPLE_CALL
+      && ip_call_returns_uninit_flavored_p
+	   (as_a<gcall *> (SSA_NAME_DEF_STMT (TREE_OPERAND (rhs, 0))),
+	    fun, cache, 0)
+      && !profiles_diagnostic_exempt_p (gimple_location (stmt),
+					enclosing_fndecl, "std::init"))
+    {
+      profiles_diagnostic_at (gimple_location (stmt), "std::init",
+	"reading through a %<[[ref_to_uninit]]%> object before "
+	"initialization, under the %<std::init%> profile");
+      return;
+    }
+  if (!ip_ref_flavor_type_p (TREE_TYPE (lhs)))
     return;
+  if (CLASS_TYPE_P (TREE_TYPE (lhs)) && TREE_CODE (rhs) == CONSTRUCTOR)
+    return;
+  if (TREE_CODE (lhs) == RESULT_DECL)
+    {
+      if (ip_return_flavor_exempt_p (enclosing_fndecl))
+	return;
+      bool dst_flavor = profiles_uninit_pointee_p (enclosing_fndecl);
+      bool src_flavor = ip_arg_uninit_flavored_p (rhs, fun, stmt, cache);
+      if (dst_flavor == src_flavor)
+	return;
+      if (!dst_flavor && src_flavor && ip_arg_is_direct_addr_expr_p (rhs))
+	return;
+      if (profiles_diagnostic_exempt_p (gimple_location (stmt),
+					enclosing_fndecl, "std::init"))
+	return;
+      if (src_flavor)
+	profiles_diagnostic_at (gimple_location (stmt), "std::init",
+	  "returning an object marked %<[[ref_to_uninit]]%> from a function "
+	  "not marked %<[[ref_to_uninit]]%>, under the %<std::init%> profile");
+      else
+	profiles_diagnostic_at (gimple_location (stmt), "std::init",
+	  "returning an object not marked %<[[ref_to_uninit]]%> from a "
+	  "function marked %<[[ref_to_uninit]]%>, under the %<std::init%> "
+	  "profile");
+      return;
+    }
   tree lhs_var = ip_underlying_var (lhs);
   if (!lhs_var)
     return;
-  tree rhs = gimple_assign_rhs1 (stmt);
+  if (VAR_P (lhs_var) && DECL_ARTIFICIAL (lhs_var) && !DECL_NAME (lhs_var))
+    return;
   if (ip_arg_null_pointer_p (rhs))
     return;
 

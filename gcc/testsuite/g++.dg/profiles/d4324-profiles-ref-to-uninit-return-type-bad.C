@@ -5,5 +5,5 @@
 // validation.
 // { dg-do compile { target c++11 } }
 
-[[ref_to_uninit]] int not_a_pointer (); // { dg-error "only supported on a function returning a pointer or reference" }
-int not_a_pointer2 [[ref_to_uninit]] (); // { dg-error "only supported on a function returning a pointer or reference" }
+[[ref_to_uninit]] int not_a_pointer (); // { dg-error "only supported on a function returning a pointer, reference, or class type" }
+int not_a_pointer2 [[ref_to_uninit]] (); // { dg-error "only supported on a function returning a pointer, reference, or class type" }
