@@ -9,10 +9,12 @@
 [[profiles::exempt(std::init, angle_header: "cstdlib")]];
 [[profiles::exempt(std::init, angle_header: "memory")]];
 
-#include <cstdlib>
+#include <cstddef>
 #include <memory>
+
+extern "C" void* raw_alloc (std::size_t);
 
 void g ()
 {
-  void* p = std::now_uninit (malloc (4)); // { dg-error "assigning a pointer marked \[^\n\]*ref_to_uninit\[^\n\]* into a pointer not marked" }
+  void* p = std::now_uninit (raw_alloc (4)); // { dg-error "assigning a pointer marked \[^\n\]*ref_to_uninit\[^\n\]* into a pointer not marked" }
 }

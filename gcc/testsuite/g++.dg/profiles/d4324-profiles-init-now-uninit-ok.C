@@ -12,10 +12,12 @@
 [[profiles::exempt(std::init, angle_header: "cstdlib")]];
 [[profiles::exempt(std::init, angle_header: "memory")]];
 
-#include <cstdlib>
+#include <cstddef>
 #include <memory>
 
-[[ref_to_uninit]] void* my_malloc (size_t n)
+extern "C" void* raw_alloc (std::size_t);
+
+[[ref_to_uninit]] void* my_malloc (std::size_t n)
 {
-  return std::now_uninit (malloc (n));
+  return std::now_uninit (raw_alloc (n));
 }

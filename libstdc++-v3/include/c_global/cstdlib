@@ -128,6 +128,17 @@ namespace std
 #undef wcstombs
 #undef wctomb
 
+#if __cplusplus >= 201103L
+extern "C"
+{
+  void* malloc _GLIBCXX_REF_TO_UNINIT (size_t) _GLIBCXX_NOTHROW;
+  void* realloc _GLIBCXX_REF_TO_UNINIT (void*, size_t) _GLIBCXX_NOTHROW;
+#if __cplusplus >= 201703L && defined(_GLIBCXX_HAVE_ALIGNED_ALLOC)
+  void* aligned_alloc _GLIBCXX_REF_TO_UNINIT (size_t, size_t) _GLIBCXX_NOTHROW;
+#endif
+}
+#endif
+
 extern "C++"
 {
 namespace std _GLIBCXX_VISIBILITY(default)

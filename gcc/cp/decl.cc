@@ -2875,7 +2875,8 @@ duplicate_decls (tree newdecl, tree olddecl, bool hiding, bool was_hidden)
 		}
 	      if (lookup_attribute ("ref_to_uninit", DECL_ATTRIBUTES (newdecl))
 		  && !lookup_attribute ("ref_to_uninit",
-					DECL_ATTRIBUTES (olddecl)))
+					DECL_ATTRIBUTES (olddecl))
+		  && !in_system_header_at (olddecl_loc))
 		{
 		  auto_diagnostic_group d;
 		  error_at (newdecl_loc,
