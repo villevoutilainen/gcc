@@ -5975,6 +5975,32 @@ handle_must_init_attribute (tree *node, tree name, tree, int,
   return NULL_TREE;
 }
 
+static tree
+handle_now_init_attribute (tree *node, tree name, tree, int,
+			    bool *no_add_attrs)
+{
+  if (TREE_CODE (*node) != FUNCTION_DECL)
+    {
+      error_at (input_location,
+		"%qE only supported on a function declaration", name);
+      *no_add_attrs = true;
+      return NULL_TREE;
+    }
+  tree flavor = lookup_attribute ("profiles_uninit_flavor",
+				  DECL_ATTRIBUTES (*node));
+  if (!flavor || !TREE_VALUE (flavor))
+    {
+      error_at (input_location,
+		"%<[[now_init]]%> requires at least one parameter with "
+		"%<[[ref_to_uninit]]%> or %<[[must_init]]%>");
+      *no_add_attrs = true;
+      return NULL_TREE;
+    }
+  for (tree e = TREE_VALUE (flavor); e; e = TREE_CHAIN (e))
+    TREE_VALUE (e) = build_int_cst (integer_type_node, 1);
+  return NULL_TREE;
+}
+
 /* P3446R0/P4296R0's [[owning_ptr]] attribute (Invalidation profile,
    Phase 7a): marks a pointer PARM_DECL/VAR_DECL/FIELD_DECL as carrying
    deletion obligation -- P4296R0 S7.2's Negative Baseline flags
@@ -6205,6 +6231,8 @@ static const attribute_spec std_attributes[] =
     handle_ref_to_uninit_attribute, NULL },
   { "must_init", 0, 0, true, false, false, false,
     handle_must_init_attribute, NULL },
+  { "now_init", 0, 0, true, false, false, false,
+    handle_now_init_attribute, NULL },
   { "owning_ptr", 0, 0, true, false, false, false,
     handle_owning_ptr_attribute, NULL },
   { "owner", 0, 0, true, false, false, false,

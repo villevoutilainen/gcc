@@ -385,7 +385,11 @@ ip_construct_at_call_p (gcall *call)
 static bool
 ip_must_init_body_check_exempt_p (tree fndecl)
 {
-  if (!fndecl || !decl_in_std_namespace_p (fndecl))
+  if (!fndecl)
+    return false;
+  if (lookup_attribute ("now_init", DECL_ATTRIBUTES (fndecl)))
+    return true;
+  if (!decl_in_std_namespace_p (fndecl))
     return false;
   return id_equal (DECL_NAME (fndecl), "now_init")
 	 || id_equal (DECL_NAME (fndecl), "now_init_in_place");

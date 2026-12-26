@@ -2883,6 +2883,15 @@ duplicate_decls (tree newdecl, tree olddecl, bool hiding, bool was_hidden)
 			    "but its first declaration was not", newdecl);
 		  inform (olddecl_loc, "previous declaration of %qD", olddecl);
 		}
+	      if (lookup_attribute ("now_init", DECL_ATTRIBUTES (newdecl))
+		  && !lookup_attribute ("now_init", DECL_ATTRIBUTES (olddecl)))
+		{
+		  auto_diagnostic_group d;
+		  error_at (newdecl_loc,
+			    "function %qD declared %<[[now_init]]%> "
+			    "but its first declaration was not", newdecl);
+		  inform (olddecl_loc, "previous declaration of %qD", olddecl);
+		}
 	    }
 	}
 
@@ -13021,13 +13030,6 @@ grokfndecl (tree ctype,
     unsigned pos = 1;
     for (t = parms; t; t = DECL_CHAIN (t), ++pos)
       {
-	/* REFERENCE_TYPE alongside POINTER_TYPE: std::now_init_in_place's
-	   (<utility>) own [[must_init]] reference parameter needs its
-	   flavor recorded here exactly like a pointer parameter's --
-	   see handle_must_init_attribute's own comment (tree.cc) for why
-	   this is sound (a reference lowers to the same ADDR_EXPR call
-	   shape a pointer does, so nothing downstream needs to know
-	   which one it started as).  */
 	if (TREE_CODE (TREE_TYPE (t)) != POINTER_TYPE
 	    && TREE_CODE (TREE_TYPE (t)) != REFERENCE_TYPE)
 	  continue;
