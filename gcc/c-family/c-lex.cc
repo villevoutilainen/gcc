@@ -451,6 +451,14 @@ c_common_has_attribute (cpp_reader *pfile, bool std_syntax)
 		result = 202207;
 	      else if (is_attribute_p ("indeterminate", attr_name))
 		result = 202403;
+	      else if (is_attribute_p ("uninit", attr_name)
+		       || is_attribute_p ("ref_to_uninit", attr_name)
+		       || is_attribute_p ("must_init", attr_name)
+		       || is_attribute_p ("now_init", attr_name)
+		       || is_attribute_p ("owner", attr_name)
+		       || is_attribute_p ("owning_ptr", attr_name)
+		       || is_attribute_p ("not_invalidating", attr_name))
+		result = 1;
 	      else if (is_attribute_p ("init_priority", attr_name))
 		{
 		  /* The (non-standard) init_priority attribute is always

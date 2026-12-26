@@ -7,6 +7,14 @@
 
 struct SpanLike { int *p = nullptr; unsigned n = 0; };
 
+static_assert (__has_cpp_attribute (uninit), "");
+static_assert (__has_cpp_attribute (ref_to_uninit), "");
+static_assert (__has_cpp_attribute (must_init), "");
+static_assert (__has_cpp_attribute (now_init), "");
+static_assert (__has_cpp_attribute (owner), "");
+static_assert (__has_cpp_attribute (owning_ptr), "");
+static_assert (__has_cpp_attribute (not_invalidating), "");
+
 void f_init (int *p [[ref_to_uninit]], int *q [[must_init]]) { (void) p; (void) q; }
 void f_now [[now_init]] (int *p [[ref_to_uninit]]) { (void) p; }
 int *f_ret [[ref_to_uninit]] () { return nullptr; }
