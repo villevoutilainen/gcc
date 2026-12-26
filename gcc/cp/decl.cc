@@ -1944,6 +1944,37 @@ merge_decl_arguments (tree newdecl, tree olddecl, bool new_defines_function,
 		    "%qD on the first declaration of its function", newarg);
 	  inform (DECL_SOURCE_LOCATION (oldarg), "earlier declaration");
 	}
+      if (lookup_attribute ("not_invalidating", DECL_ATTRIBUTES (newarg))
+	  && !lookup_attribute ("not_invalidating", DECL_ATTRIBUTES (oldarg)))
+	{
+	  auto_diagnostic_group d;
+	  if (DECL_NAME (newarg))
+	    error_at (DECL_SOURCE_LOCATION (newarg),
+		      "%<[[not_invalidating]]%> attribute not specified for "
+		      "parameter %qD on the first declaration of its function",
+		      newarg);
+	  else
+	    error_at (DECL_SOURCE_LOCATION (newarg),
+		      "%<[[not_invalidating]]%> attribute not specified for "
+		      "parameter on the first declaration of its function");
+	  inform (DECL_SOURCE_LOCATION (oldarg), "earlier declaration");
+	}
+      if ((lookup_attribute ("owner", DECL_ATTRIBUTES (newarg))
+	   || lookup_attribute ("owning_ptr", DECL_ATTRIBUTES (newarg)))
+	  && !lookup_attribute ("owner", DECL_ATTRIBUTES (oldarg))
+	  && !lookup_attribute ("owning_ptr", DECL_ATTRIBUTES (oldarg)))
+	{
+	  auto_diagnostic_group d;
+	  if (DECL_NAME (newarg))
+	    error_at (DECL_SOURCE_LOCATION (newarg),
+		      "%<[[owner]]%> attribute not specified for parameter "
+		      "%qD on the first declaration of its function", newarg);
+	  else
+	    error_at (DECL_SOURCE_LOCATION (newarg),
+		      "%<[[owner]]%> attribute not specified for parameter "
+		      "on the first declaration of its function");
+	  inform (DECL_SOURCE_LOCATION (oldarg), "earlier declaration");
+	}
       /* ??? Should attributes propagate out from a block extern?  If so,
 	 we should do that for the function itself, not just parameters.  */
       if (!extern_alias || flag_reflection)
@@ -2777,6 +2808,27 @@ duplicate_decls (tree newdecl, tree olddecl, bool hiding, bool was_hidden)
 	    {
 	      auto_diagnostic_group d;
 	      error_at (newdecl_loc, "function %qD declared %<[[noreturn]]%> "
+			"but its first declaration was not", newdecl);
+	      inform (olddecl_loc, "previous declaration of %qD", olddecl);
+	    }
+	  if (lookup_attribute ("not_invalidating", DECL_ATTRIBUTES (newdecl))
+	      && !lookup_attribute ("not_invalidating",
+				    DECL_ATTRIBUTES (olddecl)))
+	    {
+	      auto_diagnostic_group d;
+	      error_at (newdecl_loc,
+			"function %qD declared %<[[not_invalidating]]%> "
+			"but its first declaration was not", newdecl);
+	      inform (olddecl_loc, "previous declaration of %qD", olddecl);
+	    }
+	  if ((lookup_attribute ("owner", DECL_ATTRIBUTES (newdecl))
+	       || lookup_attribute ("owning_ptr", DECL_ATTRIBUTES (newdecl)))
+	      && !lookup_attribute ("owner", DECL_ATTRIBUTES (olddecl))
+	      && !lookup_attribute ("owning_ptr", DECL_ATTRIBUTES (olddecl)))
+	    {
+	      auto_diagnostic_group d;
+	      error_at (newdecl_loc,
+			"function %qD declared %<[[owner]]%> "
 			"but its first declaration was not", newdecl);
 	      inform (olddecl_loc, "previous declaration of %qD", olddecl);
 	    }
