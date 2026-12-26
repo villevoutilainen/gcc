@@ -2721,6 +2721,160 @@ ip_arg_uninit_flavored_p_1 (tree arg, int depth, function *fun,
 }
 
 static bool
+ip_type_leaves_part_uninit_p (tree type)
+{
+  if (!type)
+    return false;
+  type = TYPE_MAIN_VARIANT (type);
+  if (TREE_CODE (type) == ARRAY_TYPE)
+    return ip_type_leaves_part_uninit_p (TREE_TYPE (type));
+  if (TREE_CODE (type) != RECORD_TYPE && TREE_CODE (type) != UNION_TYPE)
+    return true;
+  if (TYPE_HAS_USER_CONSTRUCTOR (type))
+    {
+      tree ctor = locate_ctor (type);
+      if (ctor && user_provided_p (ctor))
+	return false;
+    }
+  for (tree f = TYPE_FIELDS (type); f; f = DECL_CHAIN (f))
+    {
+      if (TREE_CODE (f) != FIELD_DECL || DECL_ARTIFICIAL (f))
+	continue;
+      if (DECL_INITIAL (f))
+	continue;
+      if (ip_type_leaves_part_uninit_p (TREE_TYPE (f)))
+	return true;
+    }
+  return false;
+}
+
+static bool
+ip_uninit_new_alloc_p (gcall *call, function *fun)
+{
+  if (!call || !fun)
+    return false;
+  tree callee = gimple_call_fndecl (call);
+  if (!callee || !DECL_IS_OPERATOR_NEW_P (callee))
+    return false;
+  /* Exclude placement new (operator new(size_t, void*)).  */
+  if (gimple_call_num_args (call) == 2
+      && TREE_CODE (TREE_TYPE (gimple_call_arg (call, 1))) == POINTER_TYPE
+      && VOID_TYPE_P (TREE_TYPE (TREE_TYPE (gimple_call_arg (call, 1)))))
+    return false;
+  tree lhs = gimple_call_lhs (call);
+  if (!lhs)
+    return false;
+
+  /* Collect all SSA/temp aliases directly derived from the allocation result
+     so we recognize both direct MEM_REF[lhs] stores and array-init loops
+     ('D.1 = lhs; D.2 = D.1; *D.2 = 0;') and constructor calls.  */
+  hash_set<tree> ptrs;
+  ptrs.add (lhs);
+  if (TREE_CODE (lhs) == SSA_NAME && SSA_NAME_VAR (lhs))
+    ptrs.add (SSA_NAME_VAR (lhs));
+
+  bool grew = true;
+  basic_block bb;
+  while (grew)
+    {
+      grew = false;
+      FOR_EACH_BB_FN (bb, fun)
+	{
+	  for (gphi_iterator gpi = gsi_start_phis (bb); !gsi_end_p (gpi);
+	       gsi_next (&gpi))
+	    {
+	      gphi *phi = gpi.phi ();
+	      tree l = gimple_phi_result (phi);
+	      if (!SSA_NAME_VAR (l)
+		  || (VAR_P (SSA_NAME_VAR (l))
+		      && DECL_ARTIFICIAL (SSA_NAME_VAR (l))))
+		for (unsigned i = 0; i < gimple_phi_num_args (phi); ++i)
+		  if (ptrs.contains (gimple_phi_arg_def (phi, i)))
+		    {
+		      if (!ptrs.add (l))
+			grew = true;
+		      break;
+		    }
+	    }
+	  for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
+	       gsi_next (&gsi))
+	    {
+	      gimple *s = gsi_stmt (gsi);
+	      if (is_gimple_assign (s))
+		{
+		  tree_code code = gimple_assign_rhs_code (s);
+		  if (gimple_assign_single_p (s) || code == POINTER_PLUS_EXPR
+		      || CONVERT_EXPR_CODE_P (code))
+		    {
+		      tree r = gimple_assign_rhs1 (s);
+		      tree l = gimple_assign_lhs (s);
+		      if (ptrs.contains (r)
+			  || (TREE_CODE (r) == SSA_NAME && SSA_NAME_VAR (r)
+			      && ptrs.contains (SSA_NAME_VAR (r))))
+			{
+			  if ((TREE_CODE (l) == SSA_NAME
+			       && (!SSA_NAME_VAR (l)
+				   || (VAR_P (SSA_NAME_VAR (l))
+				       && DECL_ARTIFICIAL (SSA_NAME_VAR (l)))))
+			      || (VAR_P (l) && DECL_ARTIFICIAL (l)))
+			    {
+			      if (!ptrs.add (l))
+				grew = true;
+			      if (TREE_CODE (l) == SSA_NAME && SSA_NAME_VAR (l)
+				  && !ptrs.add (SSA_NAME_VAR (l)))
+				grew = true;
+			    }
+			}
+		    }
+		}
+	    }
+	}
+    }
+
+  FOR_EACH_BB_FN (bb, fun)
+    for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
+	 gsi_next (&gsi))
+      {
+	gimple *s = gsi_stmt (gsi);
+	if (gimple_clobber_p (s))
+	  continue;
+	if (is_gimple_assign (s) && gimple_assign_single_p (s))
+	  {
+	    tree dlhs = gimple_assign_lhs (s);
+	    while (TREE_CODE (dlhs) == COMPONENT_REF
+		   || TREE_CODE (dlhs) == ARRAY_REF)
+	      dlhs = TREE_OPERAND (dlhs, 0);
+	    if ((TREE_CODE (dlhs) == MEM_REF
+		 || TREE_CODE (dlhs) == INDIRECT_REF)
+		&& ptrs.contains (TREE_OPERAND (dlhs, 0)))
+	      return false; /* Explicit store initializes the allocated storage.  */
+	  }
+	else if (gcall *c = dyn_cast<gcall *> (s))
+	  {
+	    tree cfn = gimple_call_fndecl (c);
+	    if (cfn && DECL_CONSTRUCTOR_P (cfn)
+		&& gimple_call_num_args (c) >= 1
+		&& ptrs.contains (gimple_call_arg (c, 0)))
+	      {
+		if (gimple_call_num_args (c) > 1)
+		  return false;
+		tree orig = (DECL_LANG_SPECIFIC (cfn)
+			     && DECL_CLONED_FUNCTION_P (cfn))
+			    ? DECL_CLONED_FUNCTION (cfn) : cfn;
+		if (user_provided_p (orig))
+		  return false;
+		return ip_type_leaves_part_uninit_p (DECL_CONTEXT (orig));
+	      }
+	    if (cfn && gimple_call_builtin_p (c, BUILT_IN_MEMSET)
+		&& gimple_call_num_args (c) >= 1
+		&& ptrs.contains (gimple_call_arg (c, 0)))
+	      return false;
+	  }
+      }
+  return true;
+}
+
+static bool
 ip_call_returns_uninit_flavored_p (gcall *call, function *fun,
 				   ip_flavor_reach_cache *cache, int depth)
 {
@@ -2730,6 +2884,8 @@ ip_call_returns_uninit_flavored_p (gcall *call, function *fun,
   if (!callee)
     return false;
   if (profiles_uninit_pointee_p (callee))
+    return true;
+  if (ip_uninit_new_alloc_p (call, fun))
     return true;
   if (DECL_IOBJ_MEMBER_FUNCTION_P (callee) && !DECL_CONSTRUCTOR_P (callee)
       && gimple_call_num_args (call) >= 1)
@@ -2846,7 +3002,7 @@ ip_check_call_flavor_consistency (gimple *stmt, tree enclosing_fndecl,
   if (gimple_code (stmt) != GIMPLE_CALL)
     return;
   tree callee = gimple_call_fndecl (stmt);
-  if (!callee)
+  if (!callee || DECL_IS_OPERATOR_DELETE_P (callee))
     return;
 
   unsigned nargs = gimple_call_num_args (stmt);
