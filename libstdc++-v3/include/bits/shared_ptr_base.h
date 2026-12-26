@@ -1549,7 +1549,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 
       template<typename _Yp, typename = _SafeConv<_Yp>>
 	explicit
-	__shared_ptr(_Yp* __p)
+	__shared_ptr(_Yp* __p _GLIBCXX_OWNER)
 	: _M_ptr(__p), _M_refcount(__p, typename is_array<_Tp>::type())
 	{
 	  static_assert( !is_void<_Yp>::value, "incomplete type" );
@@ -1563,13 +1563,13 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 
       template<typename _Yp, typename _Deleter, typename = _SafeConv<_Yp>,
 	       typename = _ValidDeleter<_Deleter, _Yp*>>
-	__shared_ptr(_Yp* __p, _Deleter __d)
+	__shared_ptr(_Yp* __p _GLIBCXX_OWNER, _Deleter __d)
 	: _M_ptr(__p), _M_refcount(__p, std::move(__d))
 	{ _M_enable_shared_from_this_with(__p); }
 
       template<typename _Yp, typename _Deleter, typename _Alloc,
 	       typename = _SafeConv<_Yp>, typename = _ValidDeleter<_Deleter, _Yp*>>
-	__shared_ptr(_Yp* __p, _Deleter __d, _Alloc __a)
+	__shared_ptr(_Yp* __p _GLIBCXX_OWNER, _Deleter __d, _Alloc __a)
 	: _M_ptr(__p), _M_refcount(__p, std::move(__d), std::move(__a))
 	{ _M_enable_shared_from_this_with(__p); }
 
@@ -1724,7 +1724,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 
       template<typename _Yp>
 	_SafeConv<_Yp>
-	reset(_Yp* __p) // _Yp must be complete.
+	reset(_Yp* __p _GLIBCXX_OWNER) // _Yp must be complete.
 	_GLIBCXX_CONVEYOR_REQUIRES_THIS
 	{
 	  // Catch self-reset errors.
@@ -1734,7 +1734,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 
       template<typename _Yp, typename _Deleter>
 	_SafeConv<_Yp>
-	reset(_Yp* __p, _Deleter __d)
+	reset(_Yp* __p _GLIBCXX_OWNER, _Deleter __d)
 	{
 	  static_assert(__is_invocable<_Deleter&, _Yp*&>::value,
 	    "deleter expression d(p) is well-formed");
@@ -1744,7 +1744,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 
       template<typename _Yp, typename _Deleter, typename _Alloc>
 	_SafeConv<_Yp>
-	reset(_Yp* __p, _Deleter __d, _Alloc __a)
+	reset(_Yp* __p _GLIBCXX_OWNER, _Deleter __d, _Alloc __a)
 	{
 	  static_assert(__is_invocable<_Deleter&, _Yp*&>::value,
 	    "deleter expression d(p) is well-formed");

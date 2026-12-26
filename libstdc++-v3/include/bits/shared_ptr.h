@@ -205,7 +205,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
        */
       template<typename _Yp, typename = _Constructible<_Yp*>>
 	explicit
-	shared_ptr(_Yp* __p) : __shared_ptr<_Tp>(__p) { }
+	shared_ptr(_Yp* __p _GLIBCXX_OWNER) : __shared_ptr<_Tp>(__p) { }
 
       /**
        *  @brief  Construct a %shared_ptr that owns the pointer @a __p
@@ -222,7 +222,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
        */
       template<typename _Yp, typename _Deleter,
 	       typename = _Constructible<_Yp*, _Deleter>>
-	shared_ptr(_Yp* __p, _Deleter __d)
+	shared_ptr(_Yp* __p _GLIBCXX_OWNER, _Deleter __d)
         : __shared_ptr<_Tp>(__p, std::move(__d)) { }
 
       // _GLIBCXX_RESOLVE_LIB_DEFECTS
@@ -263,7 +263,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
        */
       template<typename _Yp, typename _Deleter, typename _Alloc,
 	       typename = _Constructible<_Yp*, _Deleter, _Alloc>>
-	shared_ptr(_Yp* __p, _Deleter __d, _Alloc __a)
+	shared_ptr(_Yp* __p _GLIBCXX_OWNER, _Deleter __d, _Alloc __a)
 	: __shared_ptr<_Tp>(__p, std::move(__d), std::move(__a)) { }
 
       /**

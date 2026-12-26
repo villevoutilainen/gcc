@@ -11,8 +11,11 @@
 #include <memory>
 #include <utility>
 
+struct UnannotatedWrapper { explicit UnannotatedWrapper (int *); };
+
 void caller ([[owner]] int *x)
 {
-  auto up1 = std::unique_ptr<int> (std::owner_consumed (x));
-  auto up2 = std::unique_ptr<int> (std::owner_consumed (x)); // { dg-error "consumed again here" }
+  auto up1 = UnannotatedWrapper (std::owner_consumed (x));
+  auto up2 = UnannotatedWrapper (std::owner_consumed (x)); // { dg-error "consumed again here" }
+  (void) up1; (void) up2;
 }

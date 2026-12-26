@@ -350,7 +350,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       template<typename _Del = _Dp, typename = _DeleterConstraint<_Del>>
 	_GLIBCXX23_CONSTEXPR
 	explicit
-	unique_ptr(pointer __p) noexcept
+	unique_ptr(pointer __p _GLIBCXX_OWNER) noexcept
 	: _M_t(__p)
         { }
 
@@ -364,7 +364,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       template<typename _Del = deleter_type,
 	       typename = _Require<is_copy_constructible<_Del>>>
 	_GLIBCXX23_CONSTEXPR
-	unique_ptr(pointer __p, const deleter_type& __d) noexcept
+	unique_ptr(pointer __p _GLIBCXX_OWNER, const deleter_type& __d) noexcept
 	: _M_t(__p, __d) { }
 
       /** Takes ownership of a pointer.
@@ -377,7 +377,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       template<typename _Del = deleter_type,
 	       typename = _Require<is_move_constructible<_Del>>>
 	_GLIBCXX23_CONSTEXPR
-	unique_ptr(pointer __p,
+	unique_ptr(pointer __p _GLIBCXX_OWNER,
 		   __enable_if_t<!is_lvalue_reference<_Del>::value,
 				 _Del&&> __d) noexcept
 	: _M_t(__p, std::move(__d))
@@ -567,7 +567,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       /// Release ownership of any stored pointer.
       _GLIBCXX23_CONSTEXPR
       pointer
-      release() noexcept
+      release _GLIBCXX_OWNER () noexcept
       { return _M_t.release(); }
 
       /** @brief Replace the stored pointer.
@@ -578,7 +578,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
        */
       _GLIBCXX23_CONSTEXPR
       void
-      reset(pointer __p = pointer()) noexcept
+      reset(pointer __p _GLIBCXX_OWNER = pointer()) noexcept
       {
 	static_assert(__is_invocable<deleter_type&, pointer>::value,
 		      "unique_ptr's deleter must be invocable with a pointer");
@@ -686,7 +686,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
                  __safe_conversion_raw<_Up>::value, bool>::type>
 	_GLIBCXX23_CONSTEXPR
 	explicit
-	unique_ptr(_Up __p) noexcept
+	unique_ptr(_Up __p _GLIBCXX_OWNER) noexcept
 	: _M_t(__p)
         { }
 
@@ -702,7 +702,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 	       typename = _Require<__safe_conversion_raw<_Up>,
 				   is_copy_constructible<_Del>>>
 	_GLIBCXX23_CONSTEXPR
-	unique_ptr(_Up __p, const deleter_type& __d) noexcept
+	unique_ptr(_Up __p _GLIBCXX_OWNER, const deleter_type& __d) noexcept
 	: _M_t(__p, __d) { }
 
       /** Takes ownership of a pointer.
@@ -717,7 +717,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 	       typename = _Require<__safe_conversion_raw<_Up>,
 				   is_move_constructible<_Del>>>
 	_GLIBCXX23_CONSTEXPR
-	unique_ptr(_Up __p,
+	unique_ptr(_Up __p _GLIBCXX_OWNER,
 		   __enable_if_t<!is_lvalue_reference<_Del>::value,
 				 _Del&&> __d) noexcept
 	: _M_t(std::move(__p), std::move(__d))
@@ -861,7 +861,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       /// Release ownership of any stored pointer.
       _GLIBCXX23_CONSTEXPR
       pointer
-      release() noexcept
+      release _GLIBCXX_OWNER () noexcept
       { return _M_t.release(); }
 
       /** @brief Replace the stored pointer.
@@ -884,7 +884,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
                >>
       _GLIBCXX23_CONSTEXPR
       void
-      reset(_Up __p) noexcept
+      reset(_Up __p _GLIBCXX_OWNER) noexcept
       { _M_t.reset(std::move(__p)); }
 
       _GLIBCXX23_CONSTEXPR

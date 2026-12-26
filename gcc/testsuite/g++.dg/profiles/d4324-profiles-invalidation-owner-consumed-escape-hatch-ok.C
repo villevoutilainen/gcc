@@ -11,7 +11,10 @@
 #include <memory>
 #include <utility>
 
+struct UnannotatedWrapper { explicit UnannotatedWrapper (int *); };
+
 void f ([[owner]] int *p)
 {
-  auto up = std::unique_ptr<int> (std::owner_consumed (p));
+  auto up = UnannotatedWrapper (std::owner_consumed (p));
+  (void) up;
 }
