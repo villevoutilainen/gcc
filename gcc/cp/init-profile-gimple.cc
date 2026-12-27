@@ -3748,6 +3748,36 @@ ip_life_stmt_reads_target_p (gimple *stmt, tree target)
   return false;
 }
 
+static bool
+ip_life_assign_resets_state (gimple *s, tree target, unsigned init_state,
+			     unsigned *new_st)
+{
+  if (!is_gimple_assign (s) || gimple_clobber_p (s)
+      || ip_assign_is_deferred_init_p (s))
+    return false;
+  tree lhs = gimple_assign_lhs (s);
+  bool writes_target
+    = (lhs == target
+       || (TREE_CODE (lhs) == SSA_NAME && SSA_NAME_VAR (lhs) == target));
+  if (!writes_target)
+    return false;
+  /* Rebinding or advancing a pointer variable (e.g. ++p in a destroy loop)
+     moves it to a different element, resetting its pointee lifecycle state
+     back to init_state (IP_LIFE_INIT for plain pointers, IP_LIFE_UNINIT for
+     [[ref_to_uninit]] pointers).  */
+  if (POINTER_TYPE_P (TREE_TYPE (target)))
+    {
+      *new_st = init_state;
+      return true;
+    }
+  if (gimple_assign_single_p (s) && !CLASS_TYPE_P (TREE_TYPE (target)))
+    {
+      *new_st = IP_LIFE_INIT;
+      return true;
+    }
+  return false;
+}
+
 static void
 ip_check_construct_destroy_lifecycle (function *fun)
 {
@@ -3842,11 +3872,8 @@ ip_check_construct_destroy_lifecycle (function *fun)
 			       == target)
 			st = IP_LIFE_INIT;
 		    }
-		  else if (is_gimple_assign (s) && gimple_assign_single_p (s)
-			   && !ip_assign_is_deferred_init_p (s)
-			   && gimple_assign_lhs (s) == target
-			   && !CLASS_TYPE_P (TREE_TYPE (target)))
-		    st = IP_LIFE_INIT;
+		  else
+		    ip_life_assign_resets_state (s, target, init_state, &st);
 		}
 	      if (st != block_out[bb->index])
 		{
@@ -3920,11 +3947,7 @@ ip_check_construct_destroy_lifecycle (function *fun)
 		profiles_diagnostic_at (gimple_location (s), "std::init",
 		  "%qD read while uninitialized after destruction, under the "
 		  "%<std::init%> profile", target);
-	      if (is_gimple_assign (s) && gimple_assign_single_p (s)
-		  && !ip_assign_is_deferred_init_p (s)
-		  && gimple_assign_lhs (s) == target
-		  && !CLASS_TYPE_P (TREE_TYPE (target)))
-		st = IP_LIFE_INIT;
+	      ip_life_assign_resets_state (s, target, init_state, &st);
 	    }
 	}
 
