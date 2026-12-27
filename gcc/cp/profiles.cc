@@ -1225,13 +1225,11 @@ profiles_register_suppression (const char *profile_name,
    attachment point's own diagnostic location) despite opening earlier.  */
 
 void
-profiles_open_function_suppressions (tree fndecl)
+profiles_open_suppress_attributes (tree attrs, location_t start)
 {
   vec<unsigned> frame = vNULL;
-  location_t start = DECL_SOURCE_LOCATION (fndecl);
 
-  for (tree attr = lookup_attribute ("profiles", "suppress",
-				     DECL_ATTRIBUTES (fndecl));
+  for (tree attr = lookup_attribute ("profiles", "suppress", attrs);
        attr; attr = lookup_attribute ("profiles", "suppress",
 				      TREE_CHAIN (attr)))
     {
@@ -1265,6 +1263,34 @@ profiles_open_function_suppressions (tree fndecl)
     }
 
   profiles_open_suppression_frames.safe_push (frame);
+}
+
+void
+profiles_open_function_suppressions (tree fndecl)
+{
+  profiles_open_suppress_attributes (DECL_ATTRIBUTES (fndecl),
+				     DECL_SOURCE_LOCATION (fndecl));
+}
+
+bool
+profiles_decl_suppressed_p (tree decl, const char *profile_name)
+{
+  unsigned bit = profiles_lookup (profile_name);
+  if (!bit || !decl)
+    return false;
+  for (tree attr = lookup_attribute ("profiles", "suppress",
+				     DECL_ATTRIBUTES (decl));
+       attr; attr = lookup_attribute ("profiles", "suppress",
+				      TREE_CHAIN (attr)))
+    {
+      tree args = TREE_VALUE (attr);
+      if (args == error_mark_node)
+	continue;
+      tree name = TREE_VALUE (args);
+      if (name && profiles_lookup (IDENTIFIER_POINTER (name)) == bit)
+	return true;
+    }
+  return false;
 }
 
 /* The other half of profiles_open_function_suppressions above --

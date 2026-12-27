@@ -334,7 +334,9 @@ extern void profiles_process_suppress_attributes (tree attrs,
    suppression already would. Paired with profiles_close_function_
    suppressions below, which every call to this one requires calling
    exactly once, later, once FNDECL's own END is known.  */
+extern void profiles_open_suppress_attributes (tree attrs, location_t start);
 extern void profiles_open_function_suppressions (tree fndecl);
+extern bool profiles_decl_suppressed_p (tree decl, const char *profile_name);
 
 /* The other half of profiles_open_function_suppressions above -- call
    from finish_function (decl.cc) once the function's own body is

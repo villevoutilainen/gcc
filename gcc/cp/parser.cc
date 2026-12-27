@@ -14507,6 +14507,28 @@ cp_parser_statement (cp_parser* parser, tree in_statement_expr,
   cp_token *statement_token = token;
   statement_location = token->location;
   add_debug_begin_stmt (statement_location);
+
+  /* Open statement-level [[profiles::suppress(...)]] ranges BEFORE parsing
+     the statement so parse-time front-end profile diagnostics (reinterpret_cast,
+     placement new, return &local, explicit dtor, uninit local) are covered.
+     RAII guard ensures early returns (e.g. declaration-statement) also close.  */
+  struct profiles_stmt_suppress_guard
+  {
+    bool active;
+    ~profiles_stmt_suppress_guard ()
+    {
+      if (active)
+	profiles_close_function_suppressions (input_location);
+    }
+  } profiles_suppress_guard { false };
+  if (std_attrs != NULL_TREE
+      && lookup_attribute ("profiles", "suppress", std_attrs)
+      && !(token->type == CPP_KEYWORD
+	   && (token->keyword == RID_CASE || token->keyword == RID_DEFAULT)))
+    {
+      profiles_open_suppress_attributes (std_attrs, statement_location);
+      profiles_suppress_guard.active = true;
+    }
   /* If this is a keyword, then that will often determine what kind of
      statement we have.  */
   if (token->type == CPP_KEYWORD)
@@ -14812,8 +14834,14 @@ cp_parser_statement (cp_parser* parser, tree in_statement_expr,
      doesn't also fire for an attribute this just gave real meaning
      to -- same idiom this function already uses for [[fallthrough]]/
      [[assume]] above.  */
-  profiles_process_suppress_attributes (std_attrs, statement_location,
-					 input_location);
+  if (profiles_suppress_guard.active)
+    {
+      profiles_close_function_suppressions (input_location);
+      profiles_suppress_guard.active = false;
+    }
+  else
+    profiles_process_suppress_attributes (std_attrs, statement_location,
+					  input_location);
   std_attrs = remove_attribute ("profiles", "suppress", std_attrs);
 
   /* Allow "[[fallthrough]];" or "[[assume(cond)]];", but warn otherwise.  */

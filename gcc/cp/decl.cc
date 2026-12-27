@@ -13545,6 +13545,18 @@ grokfndecl (tree ctype,
       *attrlist = NULL_TREE;
     }
 
+  if (profiles_active_p ("std::invalidation"))
+    {
+      tree fn = STRIP_TEMPLATE (decl);
+      if (TREE_CODE (fn) == FUNCTION_DECL
+	  && (DECL_IS_OPERATOR_NEW_P (fn) || DECL_IS_OPERATOR_DELETE_P (fn))
+	  && !profiles_header_exempt_p (location, "std::invalidation")
+	  && !profiles_decl_suppressed_p (fn, "std::invalidation"))
+	profiles_diagnostic_at (location, "std::invalidation",
+				"user-defined %qD not permitted under the "
+				"%<std::invalidation%> profile", fn);
+    }
+
   /* Update now we have a decl and maybe know the return type.  */
   if (contract_specifiers)
     {
@@ -18987,12 +18999,6 @@ grok_op_properties (tree decl, bool complain)
 	 global operator new/delete (cxx_init_decl_processing's
 	 push_cp_library_fn) is built directly via build_cp_library_fn/
 	 pushdecl, never through here.  */
-      if (profiles_active_p ("std::invalidation")
-	  && !profiles_header_exempt_p (loc, "std::invalidation"))
-	profiles_diagnostic_at (loc, "std::invalidation",
-				 "user-defined %qD not permitted under the "
-				 "%<std::invalidation%> profile", decl);
-
       /* operator new and operator delete are quite special.  */
       if (class_type)
 	switch (op_flags)
