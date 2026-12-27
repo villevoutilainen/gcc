@@ -395,13 +395,14 @@ ip_types_provably_unrelated_p (tree type_a, tree type_b)
    #0/#1 already narrow the blanket "assumed invalidating" default back
    down elsewhere) is future work, not attempted here.  */
 
+static bool ip_type_may_hold_non_owning_pointer_p (tree type,
+						   hash_set<tree> *visited);
+
 static bool
 ip_call_result_may_reference_receiver_p (tree return_type)
 {
-  return TREE_CODE (return_type) == POINTER_TYPE
-	 || TREE_CODE (return_type) == REFERENCE_TYPE
-	 || TREE_CODE (return_type) == RECORD_TYPE
-	 || TREE_CODE (return_type) == UNION_TYPE;
+  hash_set<tree> visited;
+  return ip_type_may_hold_non_owning_pointer_p (return_type, &visited);
 }
 
 /* Resolve RECEIVER -- a call's "this" argument at the GIMPLE level --
@@ -3129,6 +3130,8 @@ ip_binding_established_by_1 (gimple *def_stmt, hash_set<gimple *> *seen)
       tree rhs = gimple_assign_rhs1 (def_stmt);
       if (TREE_CODE (rhs) == COMPONENT_REF)
 	{
+	  if (!ip_call_result_may_reference_receiver_p (TREE_TYPE (rhs)))
+	    return NULL_TREE;
 	  tree obj = TREE_OPERAND (rhs, 0);
 	  if (TREE_CODE (obj) == MEM_REF)
 	    obj = TREE_OPERAND (obj, 0);
