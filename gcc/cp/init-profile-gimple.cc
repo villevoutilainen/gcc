@@ -1035,8 +1035,11 @@ ip_addr_of_field_dest_ok_p (tree dest, auto_vec<gimple *> *init_stmts)
     if (gimple_call_arg (only_use, i) == dest)
       {
 	if (callee
-	    && profiles_uninit_flavor_at_position_p (callee, i + 1,
-						      /*must_init_only=*/true))
+	    && (profiles_uninit_flavor_at_position_p (callee, i + 1,
+						      /*must_init_only=*/true)
+		|| (i == 0 && DECL_CONSTRUCTOR_P (callee))
+		|| ip_construct_at_target_arg (as_a<gcall *> (only_use))
+		     == dest))
 	  {
 	    init_stmts->safe_push (only_use);
 	    return true;
@@ -1643,6 +1646,15 @@ ip_expr_reads_whole_this_p (tree expr, tree this_parm)
 static bool
 ip_component_ref_of_this_field_p (tree t, tree this_parm, tree field)
 {
+  /* [class.union]: initializing any direct active member of a union
+     initializes the union itself.  Only peel UNION_TYPE layers so a partial
+     write to a struct subobject inside a union (u.s.x = 1) does not claim
+     the whole active member s is initialized.  */
+  if (TREE_CODE (TREE_TYPE (field)) == UNION_TYPE)
+    while (TREE_CODE (t) == COMPONENT_REF
+	   && TREE_OPERAND (t, 1) != field
+	   && TREE_CODE (TREE_TYPE (TREE_OPERAND (t, 0))) == UNION_TYPE)
+      t = TREE_OPERAND (t, 0);
   if (TREE_CODE (t) != COMPONENT_REF || TREE_OPERAND (t, 1) != field)
     return false;
   tree base = TREE_OPERAND (t, 0);
@@ -1722,8 +1734,10 @@ ip_scan_stmt_for_member (gimple *stmt, ip_member_scan *s)
 							 this_parm, field))
 	    {
 	      if (callee
-		  && profiles_uninit_flavor_at_position_p (callee, i + 1,
-							    /*must_init_only=*/true))
+		  && (profiles_uninit_flavor_at_position_p (callee, i + 1,
+							    /*must_init_only=*/true)
+		      || (i == 0 && DECL_CONSTRUCTOR_P (callee))
+		      || ip_construct_at_target_arg (as_a<gcall *> (stmt)) == arg))
 		s->init_stmts.safe_push (stmt);
 	      else if (callee
 		       && profiles_uninit_flavor_at_position_p (
@@ -3620,8 +3634,9 @@ ip_life_resolve_target (tree expr, int depth = 0)
   if (TREE_CODE (expr) == ADDR_EXPR)
     {
       tree inner = TREE_OPERAND (expr, 0);
-      while (TREE_CODE (inner) == COMPONENT_REF
-	     || TREE_CODE (inner) == ARRAY_REF
+      if (TREE_CODE (inner) == COMPONENT_REF)
+	return NULL_TREE;
+      while (TREE_CODE (inner) == ARRAY_REF
 	     || TREE_CODE (inner) == VIEW_CONVERT_EXPR)
 	inner = TREE_OPERAND (inner, 0);
       if (VAR_P (inner) || TREE_CODE (inner) == PARM_DECL)
