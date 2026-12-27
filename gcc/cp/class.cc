@@ -8168,6 +8168,10 @@ finish_struct_1 (tree t)
 
   finish_struct_bits (t);
 
+  if (TYPE_ATTRIBUTES (t))
+    profiles_process_suppress_attributes (TYPE_ATTRIBUTES (t),
+					  location_of (t), input_location);
+
   set_method_tm_attributes (t);
   if (flag_openmp || flag_openmp_simd)
     finish_omp_declare_simd_methods (t);

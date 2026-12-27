@@ -6174,8 +6174,14 @@ handle_not_invalidating_attribute (tree *node, tree name, tree, int,
    profile's diagnostics suppressed.  */
 
 static tree
-handle_profiles_suppress_attribute (tree *, tree, tree, int, bool *)
+handle_profiles_suppress_attribute (tree *node, tree name, tree, int,
+				    bool *no_add_attrs)
 {
+  if (TYPE_P (*node) && !CLASS_TYPE_P (*node))
+    {
+      warning (OPT_Wattributes, "%qE attribute does not apply to types", name);
+      *no_add_attrs = true;
+    }
   return NULL_TREE;
 }
 
@@ -6295,7 +6301,7 @@ const scoped_attribute_specs std_attribute_table =
    handler's own clearer error with a different one.  */
 static const attribute_spec profiles_attributes[] =
 {
-  { "suppress", 1, 1, true, false, false, false,
+  { "suppress", 1, 1, false, false, false, false,
     handle_profiles_suppress_attribute, NULL },
   { "enforce", 0, -1, false, false, false, false,
     handle_profiles_declaration_only_attribute, NULL },
