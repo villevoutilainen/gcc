@@ -457,7 +457,9 @@ c_common_has_attribute (cpp_reader *pfile, bool std_syntax)
 		       || is_attribute_p ("now_init", attr_name)
 		       || is_attribute_p ("owner", attr_name)
 		       || is_attribute_p ("owning_ptr", attr_name)
-		       || is_attribute_p ("not_invalidating", attr_name))
+		       || is_attribute_p ("not_invalidating", attr_name)
+		       || is_attribute_p ("value", attr_name)
+		       || is_attribute_p ("reference", attr_name))
 		result = 1;
 	      else if (is_attribute_p ("init_priority", attr_name))
 		{

@@ -6199,6 +6199,27 @@ handle_profiles_suppress_attribute (tree *, tree, tree, int, bool *)
    trying to validate or process NODE/ARGS in any way.  */
 
 static tree
+handle_value_reference_attribute (tree *node, tree name, tree, int,
+				  bool *no_add_attrs)
+{
+  if (!CLASS_TYPE_P (*node))
+    {
+      error_at (input_location, "%qE only supported on a class type", name);
+      *no_add_attrs = true;
+      return NULL_TREE;
+    }
+  const char *other = is_attribute_p ("value", name) ? "reference" : "value";
+  if (lookup_attribute (other, TYPE_ATTRIBUTES (*node)))
+    {
+      error_at (input_location,
+		"%qE cannot be combined with %<[[%s]]%> on %qT",
+		name, other, *node);
+      *no_add_attrs = true;
+    }
+  return NULL_TREE;
+}
+
+static tree
 handle_profiles_declaration_only_attribute (tree *, tree name, tree, int,
 					    bool *no_add_attrs)
 {
@@ -6268,6 +6289,10 @@ static const attribute_spec std_attributes[] =
     handle_owning_ptr_attribute, NULL },
   { "not_invalidating", 0, 0, true, false, false, false,
     handle_not_invalidating_attribute, NULL },
+  { "value", 0, 0, false, true, false, false,
+    handle_value_reference_attribute, NULL },
+  { "reference", 0, 0, false, true, false, false,
+    handle_value_reference_attribute, NULL },
 };
 
 const scoped_attribute_specs std_attribute_table =

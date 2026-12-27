@@ -400,5 +400,7 @@ extern bool profiles_not_invalidating_at_position_p (tree fndecl,
 
 extern void profiles_record_explicit_dtor_loc (location_t loc);
 extern bool profiles_explicit_dtor_loc_p (location_t loc);
+extern bool profiles_value_type_p (tree type);
+extern bool profiles_reference_type_p (tree type);
 
 #endif /* ! GCC_CP_PROFILES_H */
