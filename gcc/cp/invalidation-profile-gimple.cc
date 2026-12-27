@@ -1479,6 +1479,49 @@ ip_stmt_may_reach_p (gimple *w, gimple *point)
   return false;
 }
 
+/* True if CALL passes a pointer into OBJ in a position that may mutate OBJ
+   (i.e. non-const, non-[[not_invalidating]] receiver or parameter).  */
+
+static bool
+ip_call_may_mutate_object_p (gcall *call, tree fndecl, tree obj)
+{
+  bool is_member = fndecl && DECL_IOBJ_MEMBER_FUNCTION_P (fndecl);
+  tree arg_type = fndecl ? TYPE_ARG_TYPES (TREE_TYPE (fndecl)) : NULL_TREE;
+  for (unsigned i = 0; i < gimple_call_num_args (call); ++i,
+       arg_type = arg_type ? TREE_CHAIN (arg_type) : NULL_TREE)
+    {
+      tree arg = gimple_call_arg (call, i);
+      if (!ip_ptr_into_object_p (arg, obj))
+	continue;
+      if (!fndecl)
+	return true;
+      if (i == 0 && is_member)
+	{
+	  if (!DECL_CONST_MEMFUNC_P (fndecl)
+	      && !profiles_not_invalidating_p (fndecl))
+	    return true;
+	  continue;
+	}
+      unsigned pos = is_member ? (i - 1) : i;
+      if (profiles_not_invalidating_at_position_p (fndecl, pos))
+	continue;
+      tree param_type
+	= (arg_type && TREE_VALUE (arg_type) != void_type_node)
+	  ? TREE_VALUE (arg_type) : NULL_TREE;
+      if (param_type)
+	{
+	  if ((POINTER_TYPE_P (param_type)
+	       || TREE_CODE (param_type) == REFERENCE_TYPE)
+	      && !CP_TYPE_CONST_P (TREE_TYPE (param_type)))
+	    return true;
+	}
+      else if (!POINTER_TYPE_P (TREE_TYPE (arg))
+	       || !CP_TYPE_CONST_P (TREE_TYPE (TREE_TYPE (arg))))
+	return true;
+    }
+  return false;
+}
+
 static bool
 ip_var_contents_escape_locally_p (tree var, gimple *point, int depth)
 {
@@ -1547,26 +1590,32 @@ ip_var_contents_escape_locally_p (tree var, gimple *point, int depth)
 	    if (ip_defines_var_p (call, var)
 		|| (fndecl && DECL_DESTRUCTOR_P (fndecl)))
 	      continue;
-	    bool given = false;
-	    for (unsigned i = 0; i < gimple_call_num_args (call); ++i)
-	      {
-		tree arg = gimple_call_arg (call, i);
-		if (ip_ptr_into_object_p (arg, var))
-		  given = true;
-	      }
-	    if (!given)
+	    if (!ip_call_may_mutate_object_p (call, fndecl, var))
 	      continue;
 	    partial_writes = true;
 	    if (ip_no_dangling_call_p (call) || ip_no_escape_call_p (call))
 	      continue;
 	    if (!fndecl)
 	      return true;
-	    for (unsigned i = 0; i < gimple_call_num_args (call); ++i)
+	    bool is_member = DECL_IOBJ_MEMBER_FUNCTION_P (fndecl);
+	    tree arg_type = TYPE_ARG_TYPES (TREE_TYPE (fndecl));
+	    for (unsigned i = 0; i < gimple_call_num_args (call); ++i,
+		 arg_type = arg_type ? TREE_CHAIN (arg_type) : NULL_TREE)
 	      {
 		tree arg = gimple_call_arg (call, i);
 		if (ip_ptr_into_object_p (arg, var))
 		  continue;
-		if (ip_escapes_locally_p (arg, call, depth + 1))
+		if (i == 0 && is_member)
+		  {
+		    if (ip_escapes_locally_p (arg, call, depth + 1))
+		      return true;
+		    continue;
+		  }
+		tree param_type
+		  = (arg_type && TREE_VALUE (arg_type) != void_type_node)
+		    ? TREE_VALUE (arg_type) : NULL_TREE;
+		if (ip_call_argument_escapes_locally_p (arg, param_type,
+							call, depth + 1))
 		  return true;
 	      }
 	    continue;
@@ -1623,14 +1672,10 @@ ip_hidden_retslot_write_safe_p (gimple *stmt, tree v_ptr, int depth)
   tree lhs = gimple_call_lhs (call);
   if (lhs && ip_ref_in_object_p (lhs, v_ptr))
     return ip_call_escapes_locally_p (call, depth + 1) ? 1 : 0;
-  bool given = false;
-  for (unsigned i = 0; i < gimple_call_num_args (call); ++i)
-    if (ip_ptr_into_object_p (gimple_call_arg (call, i), v_ptr))
-      given = true;
-  if (!given)
-    return -1;
   tree fndecl = gimple_call_fndecl (call);
   if (fndecl && DECL_DESTRUCTOR_P (fndecl))
+    return -1;
+  if (!ip_call_may_mutate_object_p (call, fndecl, v_ptr))
     return -1;
   if (ip_no_dangling_call_p (call) || ip_no_escape_call_p (call))
     return 0;
