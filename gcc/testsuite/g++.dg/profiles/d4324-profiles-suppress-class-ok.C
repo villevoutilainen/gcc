@@ -28,15 +28,27 @@ struct [[profiles::suppress(std::init)]] RuleOfZeroUninit
   int b;
 };
 
+// Class template with synthesized copy-assignment operator.
+template <typename K, typename V>
+struct [[profiles::suppress(std::invalidation)]] RuleOfZeroNode
+{
+  K key;
+  V value;
+};
+
 static_assert (std::is_aggregate_v<RuleOfZeroPair>);
 static_assert (std::is_aggregate_v<RuleOfZeroUninit>);
+static_assert (std::is_aggregate_v<RuleOfZeroNode<Str, Str>>);
 
 [[profiles::suppress(std::invalidation)]]
 [[profiles::suppress(std::init)]]
 void
-trigger_synthesized_members (RuleOfZeroPair &out, const RuleOfZeroPair &in)
+trigger_synthesized_members (RuleOfZeroPair &out, const RuleOfZeroPair &in,
+			     RuleOfZeroNode<Str, Str> &n1,
+			     const RuleOfZeroNode<Str, Str> &n2)
 {
   out = in;
+  n1 = n2;
   RuleOfZeroUninit u;
   (void) u;
 }

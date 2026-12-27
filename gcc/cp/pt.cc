@@ -13299,7 +13299,9 @@ tsubst_attribute (tree t, tree *decl_p, tree args,
   gcc_assert (ATTR_IS_DEPENDENT (t));
 
   tree val = TREE_VALUE (t);
-  if (val == NULL_TREE)
+  if (val == NULL_TREE
+      || (is_attribute_namespace_p ("profiles", t)
+	  && is_attribute_p ("suppress", get_attribute_name (t))))
     /* Nothing to do.  */;
   else if ((flag_openmp || flag_openmp_simd)
 	   && is_attribute_p ("omp declare simd",
