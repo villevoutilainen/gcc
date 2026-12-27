@@ -1716,15 +1716,42 @@ emit_mem_initializers (tree mem_inits)
      this same call defers the instantiated constructor and its
      instantiated member.  No separate path is needed for templates.  */
   if (profiles_active_p ("std::init"))
-    for (tree f = next_aggregate_field (TYPE_FIELDS (current_class_type));
-	 f != NULL_TREE;
-	 f = next_aggregate_field (DECL_CHAIN (f)))
-      if (uninitialized.contains (f)
-	  && !profiles_uninit_p (f)
-	  && !profiles_uninit_pointee_p (f)
-	  && !profiles_header_exempt_p (DECL_SOURCE_LOCATION (current_function_decl),
-					"std::init"))
-	profiles_defer_member_init_check (current_function_decl, f);
+    {
+      if (TREE_CODE (current_class_type) == UNION_TYPE)
+	{
+	  bool union_ok = false;
+	  tree first_uninit = NULL_TREE;
+	  for (tree f = next_aggregate_field (TYPE_FIELDS (current_class_type));
+	       f != NULL_TREE;
+	       f = next_aggregate_field (DECL_CHAIN (f)))
+	    {
+	      if (!uninitialized.contains (f)
+		  || profiles_uninit_p (f)
+		  || profiles_uninit_pointee_p (f))
+		{
+		  union_ok = true;
+		  break;
+		}
+	      if (!first_uninit)
+		first_uninit = f;
+	    }
+	  if (!union_ok && first_uninit
+	      && !profiles_header_exempt_p
+		    (DECL_SOURCE_LOCATION (current_function_decl), "std::init"))
+	    profiles_defer_member_init_check (current_function_decl,
+					      first_uninit);
+	}
+      else
+	for (tree f = next_aggregate_field (TYPE_FIELDS (current_class_type));
+	     f != NULL_TREE;
+	     f = next_aggregate_field (DECL_CHAIN (f)))
+	  if (uninitialized.contains (f)
+	      && !profiles_uninit_p (f)
+	      && !profiles_uninit_pointee_p (f)
+	      && !profiles_header_exempt_p
+		    (DECL_SOURCE_LOCATION (current_function_decl), "std::init"))
+	    profiles_defer_member_init_check (current_function_decl, f);
+    }
 }
 
 /* Returns the address of the vtable (i.e., the value that should be

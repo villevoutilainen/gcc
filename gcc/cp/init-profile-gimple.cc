@@ -2183,9 +2183,8 @@ ip_check_constructor_member (function *fun, tree this_parm, tree field)
    path -- is accepted.  Reports the diagnostic the front end used to
    emit unconditionally, at the constructor.  */
 
-static void
-ip_check_deferred_member_initialization (function *fun, tree this_parm,
-					 tree field)
+static bool
+ip_member_definitely_initialized_p (function *fun, tree this_parm, tree field)
 {
   ip_member_scan scan;
   scan.this_parm = this_parm;
@@ -2197,47 +2196,49 @@ ip_check_deferred_member_initialization (function *fun, tree this_parm,
 	 gsi_next (&gsi))
       ip_scan_stmt_for_member (gsi_stmt (gsi), &scan);
 
-  bool initialized = !scan.init_stmts.is_empty ();
-  if (initialized)
-    {
-      ip_reach_info info;
-      ip_compute_reach_info (fun, scan.init_stmts, &info);
+  if (scan.init_stmts.is_empty ())
+    return false;
+  ip_reach_info info;
+  ip_compute_reach_info (fun, scan.init_stmts, &info);
 
-      for (gimple *read_stmt : scan.read_stmts)
-	if (!ip_read_dominated_by_init_p (read_stmt, scan.init_stmts, info))
+  for (gimple *read_stmt : scan.read_stmts)
+    if (!ip_read_dominated_by_init_p (read_stmt, scan.init_stmts, info))
+      return false;
+  for (gimple *escape_stmt : scan.other_escape_stmts)
+    if (!ip_read_dominated_by_init_p (escape_stmt, scan.init_stmts, info))
+      return false;
+  for (gimple *escape_stmt : scan.this_escape_stmts)
+    if (!ip_read_dominated_by_init_p (escape_stmt, scan.init_stmts, info))
+      return false;
+  edge e;
+  edge_iterator ei;
+  FOR_EACH_EDGE (e, ei, EXIT_BLOCK_PTR_FOR_FN (fun)->preds)
+    if (!(e->flags & EDGE_EH)
+	&& !ip_exit_dominated_by_init_p (fun, e, info))
+      return false;
+  return true;
+}
+
+static void
+ip_check_deferred_member_initialization (function *fun, tree this_parm,
+					 tree field)
+{
+  bool initialized = false;
+  tree ctx = DECL_CONTEXT (field);
+  if (ctx && TREE_CODE (ctx) == UNION_TYPE)
+    {
+      /* A UNION_TYPE constructor initializes the union if its body definitely
+	 initializes ANY one non-artificial union member.  */
+      for (tree uf = TYPE_FIELDS (ctx); uf; uf = DECL_CHAIN (uf))
+	if (TREE_CODE (uf) == FIELD_DECL && !DECL_ARTIFICIAL (uf)
+	    && ip_member_definitely_initialized_p (fun, this_parm, uf))
 	  {
-	    initialized = false;
+	    initialized = true;
 	    break;
 	  }
-      if (initialized)
-	for (gimple *escape_stmt : scan.other_escape_stmts)
-	  if (!ip_read_dominated_by_init_p (escape_stmt, scan.init_stmts,
-					    info))
-	    {
-	      initialized = false;
-	      break;
-	    }
-      if (initialized)
-	for (gimple *escape_stmt : scan.this_escape_stmts)
-	  if (!ip_read_dominated_by_init_p (escape_stmt, scan.init_stmts,
-					    info))
-	    {
-	      initialized = false;
-	      break;
-	    }
-      if (initialized)
-	{
-	  edge e;
-	  edge_iterator ei;
-	  FOR_EACH_EDGE (e, ei, EXIT_BLOCK_PTR_FOR_FN (fun)->preds)
-	    if (!(e->flags & EDGE_EH)
-		&& !ip_exit_dominated_by_init_p (fun, e, info))
-	      {
-		initialized = false;
-		break;
-	      }
-	}
     }
+  else
+    initialized = ip_member_definitely_initialized_p (fun, this_parm, field);
 
   if (initialized
       || profiles_diagnostic_exempt_p (DECL_SOURCE_LOCATION (fun->decl),
@@ -2839,6 +2840,19 @@ ip_type_leaves_part_uninit_p (tree type)
       tree ctor = locate_ctor (type);
       if (ctor && user_provided_p (ctor))
 	return false;
+    }
+  if (TREE_CODE (type) == UNION_TYPE)
+    {
+      bool any_field = false;
+      for (tree f = TYPE_FIELDS (type); f; f = DECL_CHAIN (f))
+	{
+	  if (TREE_CODE (f) != FIELD_DECL || DECL_ARTIFICIAL (f))
+	    continue;
+	  any_field = true;
+	  if (DECL_INITIAL (f))
+	    return false;
+	}
+      return any_field;
     }
   for (tree f = TYPE_FIELDS (type); f; f = DECL_CHAIN (f))
     {
