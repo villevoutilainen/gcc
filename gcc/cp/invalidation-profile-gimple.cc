@@ -2981,6 +2981,20 @@ ip_binding_established_by_1 (gimple *def_stmt, hash_set<gimple *> *seen)
       tree fndecl = gimple_call_fndecl (call);
       if (!fndecl)
 	fndecl = ip_virtual_call_declared_target (call);
+      if (fndecl && DECL_IOBJ_MEMBER_FUNCTION_P (fndecl)
+	  && DECL_NAME (fndecl) == assign_op_identifier
+	  && gimple_call_num_args (call) == 2)
+	{
+	  /* Copy/move assignment 'operator=(&var, rhs)' rebinds VAR to
+	     whatever RHS is bound to (not to VAR itself).  */
+	  tree rhs = gimple_call_arg (call, 1);
+	  STRIP_NOPS (rhs);
+	  if (TREE_CODE (rhs) == ADDR_EXPR)
+	    rhs = TREE_OPERAND (rhs, 0);
+	  if (gimple *reaching = ip_resolve_defining_stmt (rhs, def_stmt))
+	    return ip_binding_established_by_1 (reaching, seen);
+	  return NULL_TREE;
+	}
       tree lhs = gimple_call_lhs (call);
       if (!fndecl || !lhs || !DECL_IOBJ_MEMBER_FUNCTION_P (fndecl)
 	  || gimple_call_num_args (call) < 1)
@@ -3918,7 +3932,10 @@ ip_rebinds_var_p (gimple *stmt, tree var)
       if (lhs && ip_trackable_decl (lhs) == var)
 	return true;
       tree fndecl = gimple_call_fndecl (call);
-      if (fndecl && DECL_CONSTRUCTOR_P (fndecl)
+      if (fndecl
+	  && (DECL_CONSTRUCTOR_P (fndecl)
+	      || (DECL_IOBJ_MEMBER_FUNCTION_P (fndecl)
+		  && DECL_NAME (fndecl) == assign_op_identifier))
 	  && gimple_call_num_args (call) >= 1)
 	{
 	  tree this_arg = gimple_call_arg (call, 0);
@@ -6651,12 +6668,28 @@ ip_check_function (function *fun)
 	       this same call; this is what keeps the READ side from
 	       flagging the very call meant to fix things).  */
 	    if (!ip_now_valid_call_p (call))
-	      for (unsigned i = 0; i < gimple_call_num_args (call); ++i)
-		{
-		  tree arg = gimple_call_arg (call, i);
-		  if (tree decl = ip_use_decl (arg))
-		    uses.safe_push ({ stmt, decl });
-		}
+	      {
+		tree callee = gimple_call_fndecl (call);
+		bool skip_this_addr
+		  = callee
+		    && (DECL_DESTRUCTOR_P (callee)
+			|| DECL_CONSTRUCTOR_P (callee)
+			|| (DECL_IOBJ_MEMBER_FUNCTION_P (callee)
+			    && DECL_NAME (callee) == assign_op_identifier));
+		for (unsigned i = 0; i < gimple_call_num_args (call); ++i)
+		  {
+		    tree arg = gimple_call_arg (call, i);
+		    /* P4417R0 [profiles.inval.use] p1.4: destruction of p
+		       (~T(&var)), construction of p (T::T(&var, ...)), and
+		       assignment to p (operator=(&var, rhs)) are not uses of
+		       p's prior value.  */
+		    if (i == 0 && skip_this_addr
+			&& TREE_CODE (arg) == ADDR_EXPR)
+		      continue;
+		    if (tree decl = ip_use_decl (arg))
+		      uses.safe_push ({ stmt, decl });
+		  }
+	      }
 	  }
 	else if (is_gimple_assign (stmt) && gimple_assign_single_p (stmt))
 	  {
