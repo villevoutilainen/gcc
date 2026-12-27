@@ -14,11 +14,6 @@ static_assert (__has_cpp_attribute (now_init), "");
 static_assert (__has_cpp_attribute (owner), "");
 static_assert (__has_cpp_attribute (owning_ptr), "");
 static_assert (__has_cpp_attribute (not_invalidating), "");
-static_assert (__has_cpp_attribute (value), "");
-static_assert (__has_cpp_attribute (reference), "");
-
-struct [[value]] ValQuiet { int *p = nullptr; };
-struct [[reference]] RefQuiet { int *p = nullptr; };
 
 void f_init (int *p [[ref_to_uninit]], int *q [[must_init]]) { (void) p; (void) q; }
 void f_now [[now_init]] (int *p [[ref_to_uninit]]) { (void) p; }

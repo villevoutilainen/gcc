@@ -1088,26 +1088,6 @@ profiles_explicit_dtor_loc_p (location_t loc)
 }
 
 bool
-profiles_value_type_p (tree type)
-{
-  if (!type)
-    return false;
-  type = TYPE_MAIN_VARIANT (type);
-  return CLASS_TYPE_P (type)
-	 && lookup_attribute ("value", TYPE_ATTRIBUTES (type)) != NULL_TREE;
-}
-
-bool
-profiles_reference_type_p (tree type)
-{
-  if (!type)
-    return false;
-  type = TYPE_MAIN_VARIANT (type);
-  return CLASS_TYPE_P (type)
-	 && lookup_attribute ("reference", TYPE_ATTRIBUTES (type)) != NULL_TREE;
-}
-
-bool
 profiles_uninit_flavor_at_position_p (tree fndecl, unsigned position,
 				      bool must_init_only)
 {

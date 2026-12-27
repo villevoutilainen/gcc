@@ -4076,19 +4076,6 @@ check_field_decls (tree t, tree *access_decls,
 	      DECL_ATTRIBUTES (field)
 		= profiles_strip_uninit_attributes (field);
 	    }
-	  if (profiles_value_type_p (t)
-	      && !processing_template_decl
-	      && profiles_reference_type_p (strip_array_types (type))
-	      && profiles_active_p ("std::invalidation")
-	      && !profiles_header_exempt_p (DECL_SOURCE_LOCATION (field),
-					    "std::invalidation"))
-	    profiles_diagnostic_at (DECL_SOURCE_LOCATION (field),
-				    "std::invalidation",
-				    "class %qT marked %<[[value]]%> "
-				    "cannot contain %<[[reference]]%> "
-				    "member %qD, under the "
-				    "%<std::invalidation%> profile",
-				    t, field);
 	  if (TREE_CODE (t) == UNION_TYPE)
 	    {
 	      /* [class.union]

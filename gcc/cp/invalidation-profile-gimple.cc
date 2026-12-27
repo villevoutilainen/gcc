@@ -914,8 +914,6 @@ static bool ip_var_contents_escape_locally_p (tree var, gimple *point,
 static gcall *ip_resolve_nrv_call (tree retval, gimple *point);
 static tree ip_resolve_nrv_var (tree retval, gimple *point);
 static bool ip_type_may_hold_pointer_p (tree type, hash_set<tree> *visited);
-static bool ip_type_may_hold_non_owning_pointer_p (tree type,
-						   hash_set<tree> *visited);
 static bool ip_hidden_retslot_contents_escape_locally_p (tree v_ptr,
 							  gimple *point,
 							  int depth);
@@ -1116,7 +1114,7 @@ ip_call_argument_escapes_locally_p (tree arg, tree param_type,
   if (param_type)
     {
       hash_set<tree> visited;
-      if (!ip_type_may_hold_non_owning_pointer_p (param_type, &visited))
+      if (!ip_type_may_hold_pointer_p (param_type, &visited))
 	return false;
     }
   if (param_type && TREE_CODE (param_type) == REFERENCE_TYPE
@@ -1237,8 +1235,8 @@ ip_call_escapes_locally_p (gcall *call, int depth)
        merely for taking a local's address as an argument, even though
        X itself can never carry it out).  */
     hash_set<tree> visited;
-    if (!ip_type_may_hold_non_owning_pointer_p (TREE_TYPE (TREE_TYPE (fndecl)),
-						&visited))
+    if (!ip_type_may_hold_pointer_p (TREE_TYPE (TREE_TYPE (fndecl)),
+				      &visited))
       return false;
   }
   return ip_call_args_escape_locally_p (call, fndecl, depth);
@@ -1275,54 +1273,6 @@ ip_type_may_hold_pointer_p (tree type, hash_set<tree> *visited)
   for (tree f = TYPE_FIELDS (type); f; f = TREE_CHAIN (f))
     if (TREE_CODE (f) == FIELD_DECL
 	&& ip_type_may_hold_pointer_p (TREE_TYPE (f), visited))
-      return true;
-  return false;
-}
-
-/* Escape-specific counterpart of ip_type_may_hold_pointer_p that honors
-   [[value]] and [[reference]] class attributes:
-   - [[reference]]: always treated as able to hold a non-owning pointer to a
-     local.
-   - [[value]]: non-template classes hold only owned value storage (cannot
-     hold a dangling pointer to a local); class templates (e.g. QList<T>,
-     std::vector<T>) are value-semantic iff every type template argument is
-     also non-pointer-holding (so QList<QString> is safe while QList<int*>
-     and QList<QStringView> remain checked).
-   - Unannotated classes recurse through their fields, so a struct whose
-     fields are all [[value]] types automatically inherits value semantics.  */
-
-static bool
-ip_type_may_hold_non_owning_pointer_p (tree type, hash_set<tree> *visited)
-{
-  type = TYPE_MAIN_VARIANT (type);
-  if (TREE_CODE (type) == POINTER_TYPE || TREE_CODE (type) == REFERENCE_TYPE)
-    return true;
-  if (TREE_CODE (type) == ARRAY_TYPE)
-    return ip_type_may_hold_non_owning_pointer_p (TREE_TYPE (type), visited);
-  if (TREE_CODE (type) != RECORD_TYPE && TREE_CODE (type) != UNION_TYPE)
-    return false;
-  if (visited->add (type))
-    return false;
-  if (profiles_reference_type_p (type))
-    return true;
-  if (profiles_value_type_p (type))
-    {
-      if (CLASSTYPE_TEMPLATE_INFO (type))
-	{
-	  tree args = INNERMOST_TEMPLATE_ARGS (CLASSTYPE_TI_ARGS (type));
-	  for (int i = 0; i < TREE_VEC_LENGTH (args); ++i)
-	    {
-	      tree arg = TREE_VEC_ELT (args, i);
-	      if (TYPE_P (arg)
-		  && ip_type_may_hold_non_owning_pointer_p (arg, visited))
-		return true;
-	    }
-	}
-      return false;
-    }
-  for (tree f = TYPE_FIELDS (type); f; f = TREE_CHAIN (f))
-    if (TREE_CODE (f) == FIELD_DECL
-	&& ip_type_may_hold_non_owning_pointer_p (TREE_TYPE (f), visited))
       return true;
   return false;
 }
@@ -1474,7 +1424,7 @@ ip_var_contents_escape_locally_p (tree var, gimple *point, int depth)
     return true;
   {
     hash_set<tree> visited;
-    if (!ip_type_may_hold_non_owning_pointer_p (TREE_TYPE (var), &visited))
+    if (!ip_type_may_hold_pointer_p (TREE_TYPE (var), &visited))
       return false; /* Structurally cannot hold a pointer -- nothing to trace.  */
   }
   static hash_set<tree> *in_progress;
@@ -2204,12 +2154,6 @@ ip_check_return_escape (gimple *return_stmt, tree enclosing_fndecl)
   tree retval = gimple_return_retval (as_a<greturn *> (return_stmt));
   if (!retval)
     return;
-  {
-    hash_set<tree> visited;
-    if (!ip_type_may_hold_non_owning_pointer_p
-	   (TREE_TYPE (TREE_TYPE (enclosing_fndecl)), &visited))
-      return;
-  }
   if (TREE_CODE (retval) == RESULT_DECL)
     if (tree nrv_var = ip_resolve_nrv_var (retval, return_stmt))
       retval = nrv_var;
@@ -2746,7 +2690,7 @@ ip_check_non_return_escapes (function *fun,
 	    if (!is_throw && !is_fn_esc && !dst_blk)
 	      continue;
 	    hash_set<tree> visited;
-	    if (!ip_type_may_hold_non_owning_pointer_p (TREE_TYPE (lhs), &visited))
+	    if (!ip_type_may_hold_pointer_p (TREE_TYPE (lhs), &visited))
 	      continue;
 	    {
 	      ip_target_block_guard guard (dst_blk ? &var_blocks : NULL,
@@ -2789,7 +2733,7 @@ ip_check_non_return_escapes (function *fun,
 	    if (is_throw || is_fn_esc || dst_blk)
 	      {
 		hash_set<tree> visited;
-		if (ip_type_may_hold_non_owning_pointer_p (TREE_TYPE (lhs), &visited))
+		if (ip_type_may_hold_pointer_p (TREE_TYPE (lhs), &visited))
 		  {
 		    bool esc;
 		    {
@@ -2849,7 +2793,7 @@ ip_check_non_return_escapes (function *fun,
 	  continue;
 	{
 	  hash_set<tree> visited;
-	  if (!ip_type_may_hold_non_owning_pointer_p (recv_class, &visited))
+	  if (!ip_type_may_hold_pointer_p (recv_class, &visited))
 	    continue;
 	}
 	tree arg_type = TYPE_ARG_TYPES (TREE_TYPE (fndecl));
