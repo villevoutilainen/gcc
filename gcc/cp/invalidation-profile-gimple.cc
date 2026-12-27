@@ -1178,12 +1178,19 @@ ip_call_args_escape_locally_p (gcall *call, tree fndecl, int depth)
 	  tree stripped = arg;
 	  STRIP_NOPS (stripped);
 	  if (TREE_CODE (stripped) == ADDR_EXPR
-	      && VAR_P (TREE_OPERAND (stripped, 0)))
+	      && (VAR_P (TREE_OPERAND (stripped, 0))
+		  || TREE_CODE (TREE_OPERAND (stripped, 0)) == PARM_DECL))
 	    {
 	      tree base = TREE_OPERAND (stripped, 0);
 	      if (ip_local_var_p (base)
 		  && ip_type_may_own_storage_p (TREE_TYPE (base)))
 		return true;
+	      if (TREE_CODE (base) == PARM_DECL)
+		{
+		  hash_set<tree> visited;
+		  if (!ip_type_may_hold_pointer_p (TREE_TYPE (base), &visited))
+		    return true;
+		}
 	      if (ip_var_contents_escape_locally_p (base, call, depth + 1))
 		return true;
 	      continue;
