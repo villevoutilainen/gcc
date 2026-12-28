@@ -6307,6 +6307,8 @@ static const attribute_spec profiles_attributes[] =
     handle_profiles_declaration_only_attribute, NULL },
   { "exempt", 0, -1, false, false, false, false,
     handle_profiles_declaration_only_attribute, NULL },
+  { "require", 0, -1, false, false, false, false,
+    handle_profiles_declaration_only_attribute, NULL },
 };
 
 const scoped_attribute_specs profiles_attribute_table =

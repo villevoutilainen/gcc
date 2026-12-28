@@ -126,6 +126,90 @@ profiles_note_nonempty_declaration (void)
   profiles_seen_nonempty_declaration_p = true;
 }
 
+void
+profiles_reset_nonempty_declaration (void)
+{
+  profiles_seen_nonempty_declaration_p = false;
+}
+
+unsigned
+profiles_get_enforced_mask (void)
+{
+  return profiles_enforced_mask;
+}
+
+void
+profiles_inherit_enforced_mask (unsigned mask)
+{
+  profiles_enforced_mask |= mask;
+}
+
+static void profiles_handle_exempt_attribute (tree, location_t);
+
+void
+profiles_handle_module_decl_attrs (tree attrs, location_t loc)
+{
+  for (tree a = attrs; a; a = TREE_CHAIN (a))
+    {
+      tree name = get_attribute_name (a);
+      tree ns = get_attribute_namespace (a);
+      if (ns != profiles_identifier)
+	continue;
+      if (is_attribute_p ("enforce", name))
+	{
+	  tree arg_list = TREE_VALUE (a);
+	  if (arg_list == NULL_TREE || arg_list == error_mark_node)
+	    continue;
+	  const char *pname = IDENTIFIER_POINTER (TREE_VALUE (arg_list));
+	  unsigned bit = profiles_lookup (pname);
+	  if (!bit)
+	    {
+	      error_at (loc, "unknown profile %qs", pname);
+	      continue;
+	    }
+	  profiles_enforced_mask |= bit;
+	}
+      else if (is_attribute_p ("require", name))
+	error_at (loc, "%<profiles::require%> may only appear on a module "
+		  "import declaration");
+      else if (is_attribute_p ("exempt", name))
+	profiles_handle_exempt_attribute (a, loc);
+    }
+}
+
+void
+profiles_check_import_attrs (tree attrs, unsigned imported_mask,
+			     const char *mod_name, location_t loc)
+{
+  for (tree a = attrs; a; a = TREE_CHAIN (a))
+    {
+      tree name = get_attribute_name (a);
+      tree ns = get_attribute_namespace (a);
+      if (ns != profiles_identifier)
+	continue;
+      if (is_attribute_p ("require", name))
+	{
+	  tree arg_list = TREE_VALUE (a);
+	  if (arg_list == NULL_TREE || arg_list == error_mark_node)
+	    continue;
+	  const char *pname = IDENTIFIER_POINTER (TREE_VALUE (arg_list));
+	  unsigned bit = profiles_lookup (pname);
+	  if (!bit)
+	    {
+	      error_at (loc, "unknown profile %qs", pname);
+	      continue;
+	    }
+	  if ((imported_mask & bit) == 0)
+	    error_at (loc, "module %qs does not enforce profile %qs "
+		      "required by %<profiles::require%>",
+		      mod_name, pname);
+	}
+      else if (is_attribute_p ("enforce", name))
+	error_at (loc, "%<profiles::enforce%> cannot appear on a module "
+		  "import declaration");
+    }
+}
+
 /* ATTR is a profiles::enforce attribute (TREE_VALUE (ATTR) is the
    single-element TREE_LIST cp_parser_profiles_attribute_args built,
    whose own TREE_VALUE is the profile-name IDENTIFIER_NODE -- see that
@@ -398,6 +482,12 @@ cp_finish_empty_declaration (location_t attrs_loc, tree std_attrs)
 	  profiles_handle_exempt_attribute (a, attrs_loc);
 	  recognized_any = true;
 	}
+      else if (ns == profiles_identifier && is_attribute_p ("require", name))
+	{
+	  error_at (attrs_loc, "%<profiles::require%> may only appear on a "
+		    "module import declaration");
+	  recognized_any = true;
+	}
     }
 
   if (!recognized_any
@@ -435,7 +525,8 @@ profiles_diagnose_misplaced_enforce_or_exempt (location_t loc, tree attrs)
       tree ns = get_attribute_namespace (a);
       if (ns == profiles_identifier
 	  && (is_attribute_p ("enforce", name)
-	      || is_attribute_p ("exempt", name)))
+	      || is_attribute_p ("exempt", name)
+	      || is_attribute_p ("require", name)))
 	{
 	  profiles_error_declaration_only_attribute (loc, name);
 	  return true;
@@ -453,6 +544,12 @@ profiles_diagnose_misplaced_enforce_or_exempt (location_t loc, tree attrs)
 void
 profiles_error_declaration_only_attribute (location_t loc, tree name)
 {
+  if (is_attribute_p ("require", name))
+    {
+      error_at (loc, "%<profiles::require%> may only appear on a module "
+		"import declaration");
+      return;
+    }
   error_at (loc,
 	    "%<profiles::%E%> only appertains to its own, standalone "
 	    "declaration terminated by %<;%> (e.g. "

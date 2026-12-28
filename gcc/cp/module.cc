@@ -227,6 +227,7 @@ Classes used:
 #include "stor-layout.h"
 #include "version.h"
 #include "tree-diagnostic.h"
+#include "profiles.h"
 #include "toplev.h"
 #include "opts.h"
 #include "attribs.h"
@@ -17504,6 +17505,10 @@ char *module_state_config::dialect;
    the contract options it was compiled with.  */
 static hash_map<module_state *, const char *> *module_contract_options;
 
+/* For each imported module, the bitmask of enforced profiles recorded in
+   its BMI.  */
+static hash_map<module_state *, unsigned> *module_profiles_enforced;
+
 /* Generate a string of the significant compilation options.
    Generally assume the user knows what they're doing, in the same way
    that object files can be mixed.  */
@@ -21002,6 +21007,7 @@ module_state::write_config (elf_out *to, module_state_config &config,
     module_contract_options_hex (contract_options_fingerprint, hex);
     cfg.str (hex);
   }
+  cfg.u (profiles_get_enforced_mask ());
 
   /* Global tree information.  We write the globals crc separately,
      rather than mix it directly into the overall crc, as it is used
@@ -21207,6 +21213,17 @@ module_state::read_config (module_state_config &config, bool complain)
 	  module_contract_options = new hash_map<module_state *,
 						 const char *>;
 	module_contract_options->put (this, xstrdup (their_contract));
+      }
+  }
+
+  /* The bitmask of enforced profiles this module was compiled with.  */
+  {
+    unsigned their_profiles = cfg.u ();
+    if (!cfg.get_overrun ())
+      {
+	if (!module_profiles_enforced)
+	  module_profiles_enforced = new hash_map<module_state *, unsigned>;
+	module_profiles_enforced->put (this, their_profiles);
       }
   }
 
@@ -22248,6 +22265,21 @@ module_contract_options_of (tree fn)
 }
 
 unsigned
+module_profiles_enforced_mask (tree fn)
+{
+  if (!module_profiles_enforced || !DECL_LANG_SPECIFIC (fn)
+      || !DECL_MODULE_IMPORT_P (fn))
+    return 0;
+  unsigned index = import_entity_index (fn, true);
+  if (index == ~(~0u >> 1))
+    return 0;
+  module_state *module = import_entity_module (index);
+  if (unsigned *mask = module_profiles_enforced->get (module))
+    return *mask;
+  return 0;
+}
+
+unsigned
 get_importing_module (tree decl, bool flexible)
 {
   unsigned index = import_entity_index (decl, flexible);
@@ -23135,7 +23167,7 @@ direct_import (module_state *import, cpp_reader *reader)
 
 void
 import_module (module_state *import, location_t from_loc, bool exporting_p,
-	       tree, cpp_reader *reader)
+	       tree attrs, cpp_reader *reader)
 {
   /* A non-partition implementation unit has no name.  */
   if (!this_module ()->name && this_module ()->parent == import)
@@ -23173,6 +23205,16 @@ import_module (module_state *import, location_t from_loc, bool exporting_p,
   gcc_checking_assert (import->is_direct () && import->has_location ());
 
   direct_import (import, reader);
+
+  if (attrs)
+    {
+      unsigned mask = 0;
+      if (module_profiles_enforced)
+	if (unsigned *mp = module_profiles_enforced->get (import))
+	  mask = *mp;
+      profiles_check_import_attrs (attrs, mask, import->get_flatname (),
+				   from_loc);
+    }
 }
 
 /* Declare the name of the current module to be NAME.  EXPORTING_p is
@@ -23180,7 +23222,7 @@ import_module (module_state *import, location_t from_loc, bool exporting_p,
 
 void
 declare_module (module_state *module, location_t from_loc, bool exporting_p,
-		tree, cpp_reader *reader)
+		tree attrs, cpp_reader *reader)
 {
   gcc_assert (global_namespace == current_scope ());
 
@@ -23235,7 +23277,17 @@ declare_module (module_state *module, location_t from_loc, bool exporting_p,
       module->interface_p = true;
       current->parent = module; /* So mangler knows module identity. */
       direct_import (module, reader);
+      if (module_profiles_enforced)
+	if (unsigned *mp = module_profiles_enforced->get (module))
+	  profiles_inherit_enforced_mask (*mp);
     }
+
+  /* Reset non-empty declaration tracking across any preceding global module
+     fragment so purview [[profiles::enforce(...)]]; declarations are allowed
+     immediately after the module-declaration.  */
+  profiles_reset_nonempty_declaration ();
+  if (attrs)
+    profiles_handle_module_decl_attrs (attrs, from_loc);
 }
 
 /* Return true IFF we must emit a module global initializer function

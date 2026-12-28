@@ -28,6 +28,13 @@ along with GCC; see the file COPYING3.  If not see
    namespace-scope declaration kind by construction, not by an
    incomplete per-kind audit.  */
 extern void profiles_note_nonempty_declaration (void);
+extern void profiles_reset_nonempty_declaration (void);
+
+extern unsigned profiles_get_enforced_mask (void);
+extern void profiles_inherit_enforced_mask (unsigned);
+extern void profiles_handle_module_decl_attrs (tree, location_t);
+extern void profiles_check_import_attrs (tree, unsigned, const char *,
+					 location_t);
 
 /* Called by cp_parser_declaration in place of the bare "attribute
    ignored" warning empty-declarations previously got unconditionally.

@@ -34619,7 +34619,8 @@ cp_parser_std_attribute (cp_parser *parser, tree attr_ns)
        cannot parse 'std::init' as an ordinary expression at all.  */
     if (attr_ns == profiles_identifier
 	&& (is_attribute_p ("enforce", attr_id)
-	    || is_attribute_p ("suppress", attr_id)))
+	    || is_attribute_p ("suppress", attr_id)
+	    || is_attribute_p ("require", attr_id)))
       {
 	cp_parser_profiles_attribute_args (parser, attribute,
 					   is_attribute_p ("suppress",
