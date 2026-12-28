@@ -53,8 +53,8 @@ bad_second_iter_across_erase_loop ()
 void
 bad_mutate_after_rebind (Box &b1, Box &b2)
 {
-  NonTrivIter it = b1.begin ();
   NonTrivIter it2 = b2.begin ();
+  NonTrivIter it = b1.begin ();
   it = it2; // it is now bound to b2
   b2.push_back (1);
   *it = 9; // { dg-error "potentially invalidated" }
