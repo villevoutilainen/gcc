@@ -44,7 +44,7 @@ struct Gen
 		break;
 	      }
 	    mm.inputTypes.push_back (type.id);
-	    mm.parameterNames.push_back (type.name);
+	    mm.parameterNames.push_back (type.name); // { dg-warning "storing a pointer or object" }
 	    prototype.push_back (',');
 	  }
 	if (!ok)
@@ -60,7 +60,7 @@ struct Gen
 	    mm.outputTypes.push_back (type.id);
 	    if (i != 0)
 	      {
-		mm.parameterNames.push_back (type.name);
+		mm.parameterNames.push_back (type.name); // { dg-warning "storing a pointer or object" }
 		prototype.push_back ('&');
 	      }
 	  }

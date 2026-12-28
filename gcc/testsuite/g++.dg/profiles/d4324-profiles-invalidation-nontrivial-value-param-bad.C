@@ -23,7 +23,7 @@ struct Owner
 struct View
 {
   const int *p;
-  View (const Owner &o) : p (o.data) {}
+  View (const Owner &o) : p (o.data) {} // { dg-error "initializing member" }
 };
 
 View f (Owner x)

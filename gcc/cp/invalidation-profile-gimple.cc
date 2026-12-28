@@ -1147,12 +1147,50 @@ ip_call_argument_escapes_locally_p (tree arg, tree param_type,
     {
       tree stripped = arg;
       STRIP_NOPS (stripped);
+      tree callee = call ? gimple_call_fndecl (call) : NULL_TREE;
+      tree ret_type = callee ? TREE_TYPE (TREE_TYPE (callee)) : NULL_TREE;
+      bool callee_returns_non_ptr = false;
+      if (callee && !DECL_CONSTRUCTOR_P (callee) && ret_type)
+	{
+	  hash_set<tree> rvis;
+	  callee_returns_non_ptr
+	    = !ip_type_may_hold_non_owning_pointer_p (ret_type, &rvis);
+	}
       if (TREE_CODE (stripped) == ADDR_EXPR)
 	{
 	  tree base = TREE_OPERAND (stripped, 0);
 	  if ((VAR_P (base) || TREE_CODE (base) == PARM_DECL)
 	      && !ip_type_may_own_storage_p (TREE_TYPE (base)))
 	    return ip_escapes_locally_p (base, call, depth + 1);
+	  if (callee_returns_non_ptr
+	      && (TREE_CODE (base) == COMPONENT_REF
+		  || TREE_CODE (base) == ARRAY_REF)
+	      && !ip_type_may_own_storage_p (TREE_TYPE (base)))
+	    {
+	      hash_set<tree> bvis;
+	      if (!ip_type_may_hold_non_owning_pointer_p (TREE_TYPE (base),
+							  &bvis))
+		return false;
+	    }
+	}
+      /* Forwarding a const T& / T&& PARM_DECL (e.g. 'void f(const QRect &r)
+	 { base.setGeometry(r); }') where T is pointer-free and non-owning and
+	 CALL is not a constructor and returns no pointer or reference.  */
+      if (callee_returns_non_ptr
+	  && TREE_CODE (stripped) == SSA_NAME
+	  && SSA_NAME_IS_DEFAULT_DEF (stripped))
+	{
+	  tree v = SSA_NAME_VAR (stripped);
+	  if (v && TREE_CODE (v) == PARM_DECL && !DECL_BY_REFERENCE (v)
+	      && TYPE_REF_P (TREE_TYPE (v)))
+	    {
+	      tree referent = TREE_TYPE (TREE_TYPE (v));
+	      hash_set<tree> visited;
+	      if (!ip_type_may_own_storage_p (referent)
+		  && !ip_type_may_hold_non_owning_pointer_p (referent,
+							     &visited))
+		return false;
+	    }
 	}
     }
   return ip_escapes_locally_p (arg, call, depth + 1);
@@ -2121,8 +2159,11 @@ ip_escapes_locally_p (tree expr, gimple *point, int depth)
       if (VAR_P (base) && DECL_ARTIFICIAL (base) && !DECL_NAME (base)
 	  && !ip_type_may_own_storage_p (TREE_TYPE (base)))
 	return ip_var_contents_escape_locally_p (base, point, depth + 1);
-      return (VAR_P (base) || TREE_CODE (base) == PARM_DECL)
-	     && ip_local_var_p (base);
+      tree root = ip_object_root (base);
+      if (TREE_CODE (root) == MEM_REF || TREE_CODE (root) == INDIRECT_REF)
+	return ip_escapes_locally_p (TREE_OPERAND (root, 0), point, depth + 1);
+      return (VAR_P (root) || TREE_CODE (root) == PARM_DECL)
+	     && ip_local_var_p (root);
     }
   if (TREE_CODE (expr) == POINTER_PLUS_EXPR)
     /* Pointer arithmetic ('result + n', the common
@@ -2322,6 +2363,7 @@ ip_escapes_locally_p (tree expr, gimple *point, int depth)
 	return ip_var_contents_escape_locally_p (decl, point, depth + 1);
       if (decl && is_global_var (decl))
 	return false;
+      return ip_escapes_locally_p (base, point, depth + 1);
     }
   return true; /* Unrecognized shape: conservative default-deny.  */
 }
