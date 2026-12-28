@@ -1783,6 +1783,229 @@ ip_result_decl_escapes_locally_p (tree result_decl, gimple *point, int depth)
   return true;
 }
 
+/* True if CALL is a fresh heap allocation (operator new, [[owner]] factory,
+   or C malloc/calloc/realloc/aligned_alloc).  */
+
+static bool
+ip_heap_alloc_call_p (gcall *call)
+{
+  tree callee = gimple_call_fndecl (call);
+  if (!callee)
+    return false;
+  if (DECL_IS_OPERATOR_NEW_P (callee) || profiles_owning_ptr_p (callee))
+    return true;
+  if (tree name = DECL_NAME (callee))
+    {
+      const char *id = IDENTIFIER_POINTER (name);
+      return strcmp (id, "malloc") == 0 || strcmp (id, "calloc") == 0
+	     || strcmp (id, "realloc") == 0 || strcmp (id, "aligned_alloc") == 0;
+    }
+  return false;
+}
+
+/* True if the pointee of fresh heap allocation ALLOC_SSA had a pointer to a
+   local stored into it (via a direct MEM_REF store or a mutating call) before
+   POINT.  */
+
+static bool
+ip_alloc_pointee_escapes_locally_p (tree alloc_ssa, gimple *point, int depth)
+{
+  if (depth > 16 || TREE_CODE (alloc_ssa) != SSA_NAME
+      || !POINTER_TYPE_P (TREE_TYPE (alloc_ssa)))
+    return false;
+  gimple *def = SSA_NAME_DEF_STMT (alloc_ssa);
+  gcall *alloc_call = dyn_cast<gcall *> (def);
+  if (!alloc_call || !ip_heap_alloc_call_p (alloc_call))
+    return false;
+
+  static hash_set<tree> *in_progress;
+  if (!in_progress)
+    in_progress = new hash_set<tree>;
+  if (in_progress->add (alloc_ssa))
+    return false;
+  struct guard_t
+  {
+    hash_set<tree> *s;
+    tree v;
+    ~guard_t () { s->remove (v); }
+  } guard { in_progress, alloc_ssa };
+
+  /* Collect SSA/local-var aliases derived from ALLOC_SSA.  */
+  hash_set<tree> aliases;
+  aliases.add (alloc_ssa);
+  bool grew = true;
+  basic_block bb;
+  while (grew)
+    {
+      grew = false;
+      FOR_EACH_BB_FN (bb, cfun)
+	{
+	  for (gphi_iterator gpi = gsi_start_phis (bb); !gsi_end_p (gpi);
+	       gsi_next (&gpi))
+	    {
+	      gphi *phi = gpi.phi ();
+	      for (unsigned i = 0; i < gimple_phi_num_args (phi); ++i)
+		if (aliases.contains (gimple_phi_arg_def (phi, i)))
+		  {
+		    if (!aliases.add (gimple_phi_result (phi)))
+		      grew = true;
+		    break;
+		  }
+	    }
+	  for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
+	       gsi_next (&gsi))
+	    {
+	      gimple *s = gsi_stmt (gsi);
+	      if (!is_gimple_assign (s) || gimple_clobber_p (s))
+		continue;
+	      tree_code code = gimple_assign_rhs_code (s);
+	      if (gimple_assign_single_p (s) || CONVERT_EXPR_CODE_P (code)
+		  || code == POINTER_PLUS_EXPR)
+		{
+		  tree rhs = gimple_assign_rhs1 (s);
+		  tree lhs = gimple_assign_lhs (s);
+		  if (aliases.contains (rhs)
+		      && (TREE_CODE (lhs) == SSA_NAME
+			  || (VAR_P (lhs) && !is_global_var (lhs))))
+		    if (!aliases.add (lhs))
+		      grew = true;
+		}
+	    }
+	}
+    }
+
+  /* Check stores and mutating calls through any alias reaching POINT.  */
+  FOR_EACH_BB_FN (bb, cfun)
+    for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
+	 gsi_next (&gsi))
+      {
+	gimple *s = gsi_stmt (gsi);
+	if (s == point || s == def || gimple_clobber_p (s)
+	    || !ip_stmt_may_reach_p (s, point))
+	  continue;
+	if (is_gimple_assign (s) && gimple_assign_single_p (s))
+	  {
+	    tree lhs = gimple_assign_lhs (s);
+	    tree root = lhs;
+	    while (TREE_CODE (root) == COMPONENT_REF
+		   || TREE_CODE (root) == ARRAY_REF
+		   || TREE_CODE (root) == BIT_FIELD_REF
+		   || TREE_CODE (root) == VIEW_CONVERT_EXPR)
+	      root = TREE_OPERAND (root, 0);
+	    if ((TREE_CODE (root) == MEM_REF || TREE_CODE (root) == INDIRECT_REF)
+		&& aliases.contains (TREE_OPERAND (root, 0)))
+	      {
+		hash_set<tree> visited;
+		if (ip_type_may_hold_non_owning_pointer_p (TREE_TYPE (lhs),
+							   &visited)
+		    && ip_escapes_locally_p (gimple_assign_rhs1 (s), s,
+					     depth + 1))
+		  return true;
+	      }
+	    continue;
+	  }
+	gcall *call = dyn_cast<gcall *> (s);
+	if (!call || ip_no_dangling_call_p (call) || ip_no_escape_call_p (call))
+	  continue;
+	if (tree lhs = gimple_call_lhs (call))
+	  {
+	    tree root = lhs;
+	    while (TREE_CODE (root) == COMPONENT_REF
+		   || TREE_CODE (root) == ARRAY_REF
+		   || TREE_CODE (root) == BIT_FIELD_REF
+		   || TREE_CODE (root) == VIEW_CONVERT_EXPR)
+	      root = TREE_OPERAND (root, 0);
+	    if ((TREE_CODE (root) == MEM_REF || TREE_CODE (root) == INDIRECT_REF)
+		&& aliases.contains (TREE_OPERAND (root, 0)))
+	      {
+		hash_set<tree> visited;
+		if (ip_type_may_hold_non_owning_pointer_p (TREE_TYPE (lhs),
+							   &visited)
+		    && ip_call_escapes_locally_p (call, depth + 1))
+		  return true;
+	      }
+	  }
+	tree fndecl = gimple_call_fndecl (call);
+	if (fndecl && DECL_DESTRUCTOR_P (fndecl))
+	  continue;
+	bool is_member = fndecl && DECL_IOBJ_MEMBER_FUNCTION_P (fndecl);
+	tree fn_arg_types
+	  = fndecl ? TYPE_ARG_TYPES (TREE_TYPE (fndecl)) : NULL_TREE;
+	bool mutates = false;
+	{
+	  tree arg_type = fn_arg_types;
+	  for (unsigned i = 0; i < gimple_call_num_args (call); ++i,
+	       arg_type = arg_type ? TREE_CHAIN (arg_type) : NULL_TREE)
+	    {
+	      tree arg = gimple_call_arg (call, i);
+	      if (!aliases.contains (arg))
+		continue;
+	      if (!fndecl)
+		{
+		  mutates = true;
+		  break;
+		}
+	      if (i == 0 && is_member)
+		{
+		  if (!DECL_CONST_MEMFUNC_P (fndecl)
+		      && !profiles_not_invalidating_p (fndecl))
+		    {
+		      tree ctx = DECL_CONTEXT (fndecl);
+		      hash_set<tree> visited;
+		      if (!ctx || !TYPE_P (ctx)
+			  || ip_type_may_hold_non_owning_pointer_p (ctx,
+								    &visited))
+			mutates = true;
+		    }
+		  continue;
+		}
+	      unsigned pos = is_member ? (i - 1) : i;
+	      if (profiles_not_invalidating_at_position_p (fndecl, pos))
+		continue;
+	      tree param_type
+		= (arg_type && TREE_VALUE (arg_type) != void_type_node)
+		  ? TREE_VALUE (arg_type) : NULL_TREE;
+	      if (param_type && POINTER_TYPE_P (param_type)
+		  && !CP_TYPE_CONST_P (TREE_TYPE (param_type)))
+		{
+		  tree ptee = TREE_TYPE (param_type);
+		  hash_set<tree> visited;
+		  if (VOID_TYPE_P (ptee)
+		      || ip_type_may_hold_non_owning_pointer_p (ptee, &visited))
+		    mutates = true;
+		}
+	      else if (!param_type)
+		mutates = true;
+	    }
+	}
+	if (!mutates)
+	  continue;
+	if (!fndecl)
+	  return true;
+	tree arg_type = fn_arg_types;
+	for (unsigned i = 0; i < gimple_call_num_args (call); ++i,
+	     arg_type = arg_type ? TREE_CHAIN (arg_type) : NULL_TREE)
+	  {
+	    tree arg = gimple_call_arg (call, i);
+	    if (aliases.contains (arg))
+	      continue;
+	    if (i == 0 && is_member)
+	      {
+		if (ip_escapes_locally_p (arg, call, depth + 1))
+		  return true;
+		continue;
+	      }
+	    tree param_type
+	      = (arg_type && TREE_VALUE (arg_type) != void_type_node)
+		? TREE_VALUE (arg_type) : NULL_TREE;
+	    if (ip_call_argument_escapes_locally_p (arg, param_type,
+						    call, depth + 1))
+	      return true;
+	  }
+      }
+  return false;
+}
+
 /* True if EXPR, evaluated at POINT, would dangle if it (or a value
    derived from it) escaped the current function by being returned.  */
 
@@ -1983,10 +2206,17 @@ ip_escapes_locally_p (tree expr, gimple *point, int depth)
 	  in_progress->remove (phi);
 	  return escapes;
 	}
-      if (is_gimple_assign (def) && gimple_assign_single_p (def))
+      if (is_gimple_assign (def)
+	  && (gimple_assign_single_p (def)
+	      || (POINTER_TYPE_P (TREE_TYPE (expr))
+		  && CONVERT_EXPR_CODE_P (gimple_assign_rhs_code (def)))))
 	return ip_escapes_locally_p (gimple_assign_rhs1 (def), point, depth + 1);
       if (gimple_code (def) == GIMPLE_CALL)
-	return ip_call_escapes_locally_p (as_a<gcall *> (def), depth + 1);
+	{
+	  if (ip_call_escapes_locally_p (as_a<gcall *> (def), depth + 1))
+	    return true;
+	  return ip_alloc_pointee_escapes_locally_p (expr, point, depth + 1);
+	}
       return false; /* Some other computed value -- not itself a pointer.  */
     }
   if (VAR_P (expr))
