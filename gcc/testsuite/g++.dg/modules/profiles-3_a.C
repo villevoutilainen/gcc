@@ -3,7 +3,7 @@
 // -fprofiles-enforce=std::invalidation all stream into the BMI.
 
 module;
-struct GmfType { int v; };
+#include "profiles-gmf.h"
 export module profiles_3 [[profiles::enforce(std::init)]];
 // { dg-module-cmi "profiles_3" }
 

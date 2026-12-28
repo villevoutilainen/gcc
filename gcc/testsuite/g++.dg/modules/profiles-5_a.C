@@ -3,7 +3,7 @@
 // (even after a global module fragment) also records enforcement in the BMI.
 
 module;
-struct GmfOnly { int a; };
+#include "profiles-gmf.h"
 export module profiles_5;
 // { dg-module-cmi "profiles_5" }
 [[profiles::enforce(std::invalidation)]];

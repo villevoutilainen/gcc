@@ -1,0 +1,1 @@
+struct GmfType { int v; };
