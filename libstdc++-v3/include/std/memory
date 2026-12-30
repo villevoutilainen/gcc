@@ -238,6 +238,25 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
     now_valid(_Tp& __obj _GLIBCXX_NOT_INVALIDATING) noexcept
     { return __obj; }
 
+  /// Concurrency profile [specialized.now]: assert that no other thread
+  /// accesses __x from here to the end of the enclosing scope.
+  template<typename _Tp>
+    [[__gnu__::__always_inline__]]
+    constexpr _Tp&
+    now_exclusive(_Tp& __x) noexcept
+    { return __x; }
+
+#if __cplusplus >= 202002L
+  template<typename _Type, size_t _Extent>
+    class span;
+
+  template<typename _Tp, size_t _Extent>
+    [[__gnu__::__always_inline__]]
+    constexpr span<_Tp, _Extent>
+    now_exclusive(span<_Tp, _Extent> __s) noexcept
+    { return __s; }
+#endif
+
   /// P4417R0 (Invalidation profile): assert that the reference formed to
   /// pass __x is not retained past the call.
   template<typename _Tp>

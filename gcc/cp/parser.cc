@@ -34115,6 +34115,65 @@ cp_parser_profiles_attribute_args (cp_parser *parser, tree attribute,
       return;
     }
 
+  /* Optional profile argument list, e.g. std::concurrency(locking: dynamic).  */
+  tree profile_arg = NULL_TREE;
+  if (!is_suppress && cp_lexer_next_token_is (parser->lexer, CPP_OPEN_PAREN))
+    {
+      matching_parens arg_parens;
+      arg_parens.consume_open (parser);
+      cp_token *k = cp_lexer_peek_token (parser->lexer);
+      if (k->type != CPP_NAME || !id_equal (k->u.value, "locking"))
+	{
+	  error_at (k->location, "expected %<locking%>");
+	  cp_parser_skip_to_closing_parenthesis (parser, /*recovering=*/true,
+						 /*or_comma=*/false,
+						 /*consume_paren=*/true);
+	  cp_parser_skip_to_closing_parenthesis (parser, /*recovering=*/true,
+						 /*or_comma=*/false,
+						 /*consume_paren=*/true);
+	  TREE_VALUE (attribute) = error_mark_node;
+	  return;
+	}
+      cp_lexer_consume_token (parser->lexer);
+      if (!cp_parser_require (parser, CPP_COLON, RT_COLON))
+	{
+	  cp_parser_skip_to_closing_parenthesis (parser, /*recovering=*/true,
+						 /*or_comma=*/false,
+						 /*consume_paren=*/true);
+	  cp_parser_skip_to_closing_parenthesis (parser, /*recovering=*/true,
+						 /*or_comma=*/false,
+						 /*consume_paren=*/true);
+	  TREE_VALUE (attribute) = error_mark_node;
+	  return;
+	}
+      cp_token *v = cp_lexer_peek_token (parser->lexer);
+      if (v->type != CPP_NAME)
+	{
+	  error_at (v->location, "expected locking discipline name");
+	  cp_parser_skip_to_closing_parenthesis (parser, /*recovering=*/true,
+						 /*or_comma=*/false,
+						 /*consume_paren=*/true);
+	  cp_parser_skip_to_closing_parenthesis (parser, /*recovering=*/true,
+						 /*or_comma=*/false,
+						 /*consume_paren=*/true);
+	  TREE_VALUE (attribute) = error_mark_node;
+	  return;
+	}
+      profile_arg = v->u.value;
+      cp_lexer_consume_token (parser->lexer);
+      if (!arg_parens.require_close (parser))
+	{
+	  cp_parser_skip_to_closing_parenthesis (parser, /*recovering=*/true,
+						 /*or_comma=*/false,
+						 /*consume_paren=*/true);
+	  cp_parser_skip_to_closing_parenthesis (parser, /*recovering=*/true,
+						 /*or_comma=*/false,
+						 /*consume_paren=*/true);
+	  TREE_VALUE (attribute) = error_mark_node;
+	  return;
+	}
+    }
+
   tree rule = NULL_TREE;
   if (is_suppress && cp_lexer_next_token_is (parser->lexer, CPP_COMMA))
     {
@@ -34202,7 +34261,84 @@ cp_parser_profiles_attribute_args (cp_parser *parser, tree attribute,
       TREE_VALUE (attribute) = error_mark_node;
       return;
     }
-  TREE_VALUE (attribute) = build_tree_list (rule, name);
+  TREE_VALUE (attribute) = tree_cons (rule, name, profile_arg);
+}
+
+/* Parse identifier / dotted-member-name argument list for concurrency profile
+   attributes ([[guarded_by(m)]], [[guards(a, b)]], [[requires_lock(a.m)]],
+   [[acquired_after(m)]], [[acquires(unique)]], [[try_acquires(shared)]]).
+   Stored as IDENTIFIER_NODEs so forward-referenced class members and template
+   bodies parse cleanly without premature name lookup.  */
+
+static void
+cp_parser_concurrency_ident_list_args (cp_parser *parser, tree attribute)
+{
+  matching_parens parens;
+  parens.consume_open (parser);
+
+  tree args = NULL_TREE;
+  tree *tail = &args;
+  while (true)
+    {
+      cp_token *tok = cp_lexer_peek_token (parser->lexer);
+      if (tok->type != CPP_NAME)
+	{
+	  error_at (tok->location, "expected identifier in %qE attribute",
+		    get_attribute_name (attribute));
+	  cp_parser_skip_to_closing_parenthesis (parser, /*recovering=*/true,
+						 /*or_comma=*/false,
+						 /*consume_paren=*/true);
+	  TREE_VALUE (attribute) = error_mark_node;
+	  return;
+	}
+      char *name_str = xstrdup (IDENTIFIER_POINTER (tok->u.value));
+      cp_lexer_consume_token (parser->lexer);
+      while (cp_lexer_next_token_is (parser->lexer, CPP_DOT)
+	     || cp_lexer_next_token_is (parser->lexer, CPP_DEREF)
+	     || cp_lexer_next_token_is (parser->lexer, CPP_SCOPE))
+	{
+	  enum cpp_ttype sep = cp_lexer_consume_token (parser->lexer)->type;
+	  cp_token *next = cp_lexer_peek_token (parser->lexer);
+	  if (next->type != CPP_NAME)
+	    {
+	      free (name_str);
+	      error_at (next->location, "expected identifier in %qE attribute",
+			get_attribute_name (attribute));
+	      cp_parser_skip_to_closing_parenthesis (parser, /*recovering=*/true,
+						     /*or_comma=*/false,
+						     /*consume_paren=*/true);
+	      TREE_VALUE (attribute) = error_mark_node;
+	      return;
+	    }
+	  const char *sep_str = sep == CPP_DOT ? "."
+				: (sep == CPP_DEREF ? "->" : "::");
+	  char *joined = concat (name_str, sep_str,
+				 IDENTIFIER_POINTER (next->u.value),
+				 (char *) NULL);
+	  free (name_str);
+	  name_str = joined;
+	  cp_lexer_consume_token (parser->lexer);
+	}
+      tree id = get_identifier (name_str);
+      free (name_str);
+      *tail = build_tree_list (NULL_TREE, id);
+      tail = &TREE_CHAIN (*tail);
+
+      if (cp_lexer_next_token_is (parser->lexer, CPP_COMMA))
+	cp_lexer_consume_token (parser->lexer);
+      else
+	break;
+    }
+
+  if (!parens.require_close (parser))
+    {
+      cp_parser_skip_to_closing_parenthesis (parser, /*recovering=*/true,
+					     /*or_comma=*/false,
+					     /*consume_paren=*/true);
+      TREE_VALUE (attribute) = error_mark_node;
+      return;
+    }
+  TREE_VALUE (attribute) = args;
 }
 
 /* P3589, Phase 5: parse a profiles::exempt attribute's argument list --
@@ -34630,6 +34766,17 @@ cp_parser_std_attribute (cp_parser *parser, tree attr_ns)
     if (attr_ns == profiles_identifier && is_attribute_p ("exempt", attr_id))
       {
 	cp_parser_profiles_exempt_args (parser, attribute);
+	return attribute;
+      }
+    if (attr_ns == NULL_TREE
+	&& (is_attribute_p ("guarded_by", attr_id)
+	    || is_attribute_p ("guards", attr_id)
+	    || is_attribute_p ("requires_lock", attr_id)
+	    || is_attribute_p ("acquired_after", attr_id)
+	    || is_attribute_p ("acquires", attr_id)
+	    || is_attribute_p ("try_acquires", attr_id)))
+      {
+	cp_parser_concurrency_ident_list_args (parser, attribute);
 	return attribute;
       }
 

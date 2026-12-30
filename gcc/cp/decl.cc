@@ -13109,6 +13109,28 @@ grokfndecl (tree ctype,
 		     owning_list, DECL_ATTRIBUTES (decl));
   }
 
+  /* std::concurrency profile: record positional parameter attributes
+     ([[confined]], [[cross_thread]], [[exclusive]], [[requires_lock]]) onto
+     the function decl so declared-but-undefined callees preserve them.  */
+  {
+    static const char *const conc_parm_attrs[]
+      = { "confined", "cross_thread", "exclusive", "requires_lock" };
+    tree conc_list = NULL_TREE;
+    unsigned pos = 1;
+    for (t = parms; t; t = DECL_CHAIN (t), ++pos)
+      for (const char *aname : conc_parm_attrs)
+	if (tree a = lookup_attribute (aname, DECL_ATTRIBUTES (t)))
+	  conc_list
+	    = tree_cons (build_int_cst (integer_type_node, pos),
+			 tree_cons (get_identifier (aname), TREE_VALUE (a),
+				    NULL_TREE),
+			 conc_list);
+    if (conc_list)
+      DECL_ATTRIBUTES (decl)
+	= tree_cons (get_identifier ("profiles_concurrency_param_attrs"),
+		     conc_list, DECL_ATTRIBUTES (decl));
+  }
+
   /* Propagate volatile out from type to decl.  */
   if (TYPE_VOLATILE (type))
     TREE_THIS_VOLATILE (decl) = 1;

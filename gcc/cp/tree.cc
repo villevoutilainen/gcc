@@ -6238,6 +6238,136 @@ const scoped_attribute_specs cxx_gnu_attribute_table =
 };
 
 /* Table of C++ standard attributes.  */
+/* Concurrency profile (std::concurrency) attribute handlers.  All 13
+   attributes are silent when std::concurrency is not active and never alter
+   type identity or overload resolution.  */
+
+static tree
+handle_concurrency_class_attribute (tree *node, tree name, tree, int,
+				    bool *no_add_attrs)
+{
+  if (!CLASS_TYPE_P (*node))
+    {
+      if (profiles_active_p ("std::concurrency"))
+	profiles_diagnostic_at (input_location, "std::concurrency",
+				"%qE attribute only applies to class types",
+				name);
+      *no_add_attrs = true;
+    }
+  return NULL_TREE;
+}
+
+static tree
+handle_concurrency_decl_guard_attribute (tree *node, tree name, tree args, int,
+					 bool *no_add_attrs)
+{
+  if (!VAR_P (*node) && TREE_CODE (*node) != FIELD_DECL)
+    {
+      if (profiles_active_p ("std::concurrency"))
+	profiles_diagnostic_at (input_location, "std::concurrency",
+				"%qE attribute only applies to variable or "
+				"data member declarations", name);
+      *no_add_attrs = true;
+      return NULL_TREE;
+    }
+  if (args == error_mark_node)
+    *no_add_attrs = true;
+  return NULL_TREE;
+}
+
+static tree
+handle_concurrency_param_only_attribute (tree *node, tree name, tree, int,
+					 bool *no_add_attrs)
+{
+  if (TREE_CODE (*node) != PARM_DECL)
+    {
+      if (profiles_active_p ("std::concurrency"))
+	profiles_diagnostic_at (input_location, "std::concurrency",
+				"%qE attribute only applies to function "
+				"parameters", name);
+      *no_add_attrs = true;
+    }
+  return NULL_TREE;
+}
+
+static tree
+handle_concurrency_confined_attribute (tree *node, tree name, tree, int,
+				       bool *no_add_attrs)
+{
+  if (TREE_CODE (*node) != PARM_DECL
+      && TREE_CODE (*node) != FUNCTION_DECL
+      && TREE_CODE (*node) != FUNCTION_TYPE
+      && TREE_CODE (*node) != METHOD_TYPE)
+    {
+      if (profiles_active_p ("std::concurrency"))
+	profiles_diagnostic_at (input_location, "std::concurrency",
+				"%qE attribute only applies to parameters or "
+				"member functions", name);
+      *no_add_attrs = true;
+    }
+  return NULL_TREE;
+}
+
+static tree
+handle_concurrency_fn_attribute (tree *node, tree name, tree args, int,
+				 bool *no_add_attrs)
+{
+  if (TREE_CODE (*node) != FUNCTION_DECL
+      && TREE_CODE (*node) != FUNCTION_TYPE
+      && TREE_CODE (*node) != METHOD_TYPE)
+    {
+      if (profiles_active_p ("std::concurrency"))
+	profiles_diagnostic_at (input_location, "std::concurrency",
+				"%qE attribute only applies to functions",
+				name);
+      *no_add_attrs = true;
+      return NULL_TREE;
+    }
+  if (args == error_mark_node)
+    {
+      *no_add_attrs = true;
+      return NULL_TREE;
+    }
+  if ((is_attribute_p ("acquires", name)
+       || is_attribute_p ("try_acquires", name))
+      && args && TREE_VALUE (args))
+    {
+      const char *k = IDENTIFIER_POINTER (TREE_VALUE (args));
+      if (strcmp (k, "unique") != 0 && strcmp (k, "shared") != 0
+	  && strcmp (k, "existence") != 0)
+	{
+	  if (profiles_active_p ("std::concurrency"))
+	    profiles_diagnostic_at (input_location, "std::concurrency",
+				    "unknown guard guarantee %qs in %qE "
+				    "attribute (expected %<unique%>, "
+				    "%<shared%>, or %<existence%>)", k, name);
+	  *no_add_attrs = true;
+	}
+    }
+  return NULL_TREE;
+}
+
+static tree
+handle_concurrency_requires_lock_attribute (tree *node, tree name, tree args,
+					    int, bool *no_add_attrs)
+{
+  if (TREE_CODE (*node) != PARM_DECL
+      && TREE_CODE (*node) != FUNCTION_DECL
+      && TREE_CODE (*node) != FUNCTION_TYPE
+      && TREE_CODE (*node) != METHOD_TYPE)
+    {
+      if (profiles_active_p ("std::concurrency"))
+	profiles_diagnostic_at (input_location, "std::concurrency",
+				"%qE attribute only applies to functions or "
+				"lock-object parameters", name);
+      *no_add_attrs = true;
+      return NULL_TREE;
+    }
+  if (args == error_mark_node)
+    *no_add_attrs = true;
+  return NULL_TREE;
+}
+
 static const attribute_spec std_attributes[] =
 {
   /* { name, min_len, max_len, decl_req, type_req, fn_type_req,
@@ -6274,6 +6404,32 @@ static const attribute_spec std_attributes[] =
     handle_owning_ptr_attribute, NULL },
   { "not_invalidating", 0, 0, true, false, false, false,
     handle_not_invalidating_attribute, NULL },
+  { "synchronized", 0, 0, false, false, false, false,
+    handle_concurrency_class_attribute, NULL },
+  { "mutex_type", 0, 0, false, false, false, false,
+    handle_concurrency_class_attribute, NULL },
+  { "guarded_by", 1, 1, true, false, false, false,
+    handle_concurrency_decl_guard_attribute, NULL },
+  { "guards", 1, -1, true, false, false, false,
+    handle_concurrency_decl_guard_attribute, NULL },
+  { "acquired_after", 1, -1, true, false, false, false,
+    handle_concurrency_decl_guard_attribute, NULL },
+  { "confined", 0, 0, false, false, false, false,
+    handle_concurrency_confined_attribute, NULL },
+  { "cross_thread", 0, 0, true, false, false, false,
+    handle_concurrency_param_only_attribute, NULL },
+  { "exclusive", 0, 0, true, false, false, false,
+    handle_concurrency_param_only_attribute, NULL },
+  { "acquires", 0, 1, false, false, false, false,
+    handle_concurrency_fn_attribute, NULL },
+  { "try_acquires", 0, 1, false, false, false, false,
+    handle_concurrency_fn_attribute, NULL },
+  { "requires_lock", 0, -1, false, false, false, false,
+    handle_concurrency_requires_lock_attribute, NULL },
+  { "lockless", 0, 0, false, false, false, false,
+    handle_concurrency_fn_attribute, NULL },
+  { "lock_free", 0, 0, false, false, false, false,
+    handle_concurrency_fn_attribute, NULL },
 };
 
 const scoped_attribute_specs std_attribute_table =

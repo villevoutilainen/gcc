@@ -44,6 +44,8 @@ along with GCC; see the file COPYING3.  If not see
 extern gimple_opt_pass *make_pass_init_profile_gimple (gcc::context *ctxt);
 /* Defined in invalidation-profile-gimple.cc.  */
 extern gimple_opt_pass *make_pass_invalidation_profile_gimple (gcc::context *ctxt);
+/* Defined in concurrency-profile-gimple.cc.  */
+extern gimple_opt_pass *make_pass_concurrency_profile_gimple (gcc::context *ctxt);
 
 /* A minimal, fixed table -- "std::init" (P4222) and "std::invalidation"
    (P3446/P4296), the informal names each profile is already known by
@@ -67,6 +69,7 @@ static constexpr profiles_registry_entry profiles_registry[] =
 {
   { "std::init", 1u << 0, OPT_Wprofiles_init },
   { "std::invalidation", 1u << 1, OPT_Wprofiles_invalidation },
+  { "std::concurrency", 1u << 2, OPT_Wprofiles_concurrency },
 };
 
 static unsigned
@@ -113,6 +116,99 @@ static unsigned profiles_enforced_mask;
    (profiles.h) for why that's sound without needing to eagerly clear
    this bit anywhere.  */
 static unsigned profiles_warned_mask;
+static profiles_locking_discipline profiles_locking_disc = PLD_HIERARCHY;
+
+profiles_locking_discipline
+profiles_get_locking_discipline (void)
+{
+  return profiles_locking_disc;
+}
+
+static void
+profiles_apply_locking_discipline (tree disc_id, const char *pname,
+				   location_t loc)
+{
+  if (!disc_id)
+    return;
+  if (strcmp (pname, "std::concurrency") != 0)
+    {
+      error_at (loc, "profile %qs does not accept a %<locking%> argument",
+		pname);
+      return;
+    }
+  const char *d = IDENTIFIER_POINTER (disc_id);
+  if (strcmp (d, "hierarchy") == 0)
+    profiles_locking_disc = PLD_HIERARCHY;
+  else if (strcmp (d, "single") == 0)
+    profiles_locking_disc = PLD_SINGLE;
+  else if (strcmp (d, "one_at_a_time") == 0)
+    profiles_locking_disc = PLD_ONE_AT_A_TIME;
+  else if (strcmp (d, "partitioned") == 0)
+    profiles_locking_disc = PLD_PARTITIONED;
+  else if (strcmp (d, "dynamic") == 0)
+    profiles_locking_disc = PLD_DYNAMIC;
+  else if (strcmp (d, "none") == 0)
+    profiles_locking_disc = PLD_NONE;
+  else
+    error_at (loc, "unknown locking discipline %qs for %<std::concurrency%>", d);
+}
+
+tree
+profiles_concurrency_fn_attr (tree fndecl, const char *name)
+{
+  if (!fndecl || TREE_CODE (fndecl) != FUNCTION_DECL)
+    return NULL_TREE;
+  if (tree a = lookup_attribute (name, DECL_ATTRIBUTES (fndecl)))
+    return a;
+  if (TREE_TYPE (fndecl))
+    if (tree a = lookup_attribute (name, TYPE_ATTRIBUTES (TREE_TYPE (fndecl))))
+      return a;
+  return NULL_TREE;
+}
+
+bool
+profiles_concurrency_param_attr_p (tree fndecl, unsigned pos,
+				   const char *name, tree *args_out)
+{
+  if (!fndecl || TREE_CODE (fndecl) != FUNCTION_DECL)
+    return false;
+  tree marker = lookup_attribute ("profiles_concurrency_param_attrs",
+				  DECL_ATTRIBUTES (fndecl));
+  if (!marker)
+    return false;
+  for (tree e = TREE_VALUE (marker); e; e = TREE_CHAIN (e))
+    if (TREE_INT_CST_LOW (TREE_PURPOSE (e)) == pos)
+      {
+	tree entry = TREE_VALUE (e);
+	if (entry && is_attribute_p (name, TREE_PURPOSE (entry)))
+	  {
+	    if (args_out)
+	      *args_out = TREE_VALUE (entry);
+	    return true;
+	  }
+      }
+  return false;
+}
+
+bool
+profiles_concurrency_synchronized_p (tree type)
+{
+  if (!type)
+    return false;
+  type = TYPE_MAIN_VARIANT (type);
+  return CLASS_TYPE_P (type)
+	 && lookup_attribute ("synchronized", TYPE_ATTRIBUTES (type)) != NULL_TREE;
+}
+
+bool
+profiles_concurrency_mutex_type_p (tree type)
+{
+  if (!type)
+    return false;
+  type = TYPE_MAIN_VARIANT (type);
+  return CLASS_TYPE_P (type)
+	 && lookup_attribute ("mutex_type", TYPE_ATTRIBUTES (type)) != NULL_TREE;
+}
 
 /* True once cp_parser_declaration (parser.cc) has processed anything
    other than an empty-declaration.  See profiles_note_nonempty_
@@ -167,6 +263,7 @@ profiles_handle_module_decl_attrs (tree attrs, location_t loc)
 	      error_at (loc, "unknown profile %qs", pname);
 	      continue;
 	    }
+	  profiles_apply_locking_discipline (TREE_CHAIN (arg_list), pname, loc);
 	  profiles_enforced_mask |= bit;
 	}
       else if (is_attribute_p ("require", name))
@@ -245,6 +342,7 @@ profiles_handle_enforce_attribute (tree attr, location_t loc)
       error_at (loc, "unknown profile %qs", name);
       return;
     }
+  profiles_apply_locking_discipline (TREE_CHAIN (arg_list), name, loc);
   profiles_enforced_mask |= bit;
 }
 
@@ -588,6 +686,7 @@ init_profiles (void)
 
 static gimple_opt_pass *profiles_init_pass;
 static gimple_opt_pass *profiles_invalidation_pass;
+static gimple_opt_pass *profiles_concurrency_pass;
 static gimple_opt_pass *profiles_build_ssa_pass;
 
 /* Run both profile-checking GIMPLE passes on FNDECL's own body right
@@ -752,7 +851,8 @@ profiles_eager_check_function (tree fndecl)
      no cgraph/GIMPLE work of any kind happens when neither profile is
      active.  */
   if (!profiles_active_p ("std::init")
-      && !profiles_active_p ("std::invalidation"))
+      && !profiles_active_p ("std::invalidation")
+      && !profiles_active_p ("std::concurrency"))
     return;
 
   vec_safe_push (profiles_eager_check_pending, fndecl);
@@ -825,6 +925,10 @@ profiles_eager_check_function_1 (tree fndecl, bool is_eof_drain)
   if (profiles_active_p ("std::invalidation")
       && !profiles_header_exempt_p (DECL_SOURCE_LOCATION (fndecl),
 				     "std::invalidation"))
+    exempt_from_every_active_profile = false;
+  if (profiles_active_p ("std::concurrency")
+      && !profiles_header_exempt_p (DECL_SOURCE_LOCATION (fndecl),
+				     "std::concurrency"))
     exempt_from_every_active_profile = false;
   if (exempt_from_every_active_profile)
     return;
@@ -908,8 +1012,11 @@ profiles_eager_check_function_1 (tree fndecl, bool is_eof_drain)
     profiles_init_pass = make_pass_init_profile_gimple (g);
   if (!profiles_invalidation_pass)
     profiles_invalidation_pass = make_pass_invalidation_profile_gimple (g);
+  if (!profiles_concurrency_pass)
+    profiles_concurrency_pass = make_pass_concurrency_profile_gimple (g);
   execute_pass_list (cfun, profiles_init_pass);
   execute_pass_list (cfun, profiles_invalidation_pass);
+  execute_pass_list (cfun, profiles_concurrency_pass);
 
   bitmap_obstack_release (NULL);
   pop_cfun ();

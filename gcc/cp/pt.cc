@@ -13299,9 +13299,17 @@ tsubst_attribute (tree t, tree *decl_p, tree args,
   gcc_assert (ATTR_IS_DEPENDENT (t));
 
   tree val = TREE_VALUE (t);
+  tree attr_name = get_attribute_name (t);
   if (val == NULL_TREE
       || (is_attribute_namespace_p ("profiles", t)
-	  && is_attribute_p ("suppress", get_attribute_name (t))))
+	  && is_attribute_p ("suppress", attr_name))
+      || (get_attribute_namespace (t) == NULL_TREE
+	  && (is_attribute_p ("guarded_by", attr_name)
+	      || is_attribute_p ("guards", attr_name)
+	      || is_attribute_p ("requires_lock", attr_name)
+	      || is_attribute_p ("acquired_after", attr_name)
+	      || is_attribute_p ("acquires", attr_name)
+	      || is_attribute_p ("try_acquires", attr_name))))
     /* Nothing to do.  */;
   else if ((flag_openmp || flag_openmp_simd)
 	   && is_attribute_p ("omp declare simd",

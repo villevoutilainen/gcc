@@ -36,6 +36,25 @@ extern void profiles_handle_module_decl_attrs (tree, location_t);
 extern void profiles_check_import_attrs (tree, unsigned, const char *,
 					 location_t);
 
+/* Locking discipline for std::concurrency(locking: D).  */
+enum profiles_locking_discipline
+{
+  PLD_HIERARCHY = 0,
+  PLD_SINGLE,
+  PLD_ONE_AT_A_TIME,
+  PLD_PARTITIONED,
+  PLD_DYNAMIC,
+  PLD_NONE
+};
+
+extern profiles_locking_discipline profiles_get_locking_discipline (void);
+extern tree profiles_concurrency_fn_attr (tree fndecl, const char *name);
+extern bool profiles_concurrency_param_attr_p (tree fndecl, unsigned pos,
+					       const char *name,
+					       tree *args_out = NULL);
+extern bool profiles_concurrency_synchronized_p (tree type);
+extern bool profiles_concurrency_mutex_type_p (tree type);
+
 /* Called by cp_parser_declaration in place of the bare "attribute
    ignored" warning empty-declarations previously got unconditionally.
    Gives the attribute-specifier-seq of an empty-declaration a real
