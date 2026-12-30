@@ -787,6 +787,58 @@ cp_is_std_spawn_call_p (gcall *call, bool *is_jthread_ctor_out = NULL)
   return false;
 }
 
+/* True if CLASS_TYPE is a coroutine return handle type (defines a nested
+   promise_type or is std::coroutine_handle).  Declaration-only check: works
+   across TUs and coroutine wrappers without inspecting bodies (Paper F §11).  */
+
+static bool
+cp_type_is_coro_handle_p (tree type)
+{
+  if (!type)
+    return false;
+  if (TYPE_REF_P (type) || POINTER_TYPE_P (type))
+    type = TREE_TYPE (type);
+  type = TYPE_MAIN_VARIANT (type);
+  if (!CLASS_TYPE_P (type) || !COMPLETE_TYPE_P (type))
+    return false;
+  if (cp_type_is_std_class_p (type, "coroutine_handle"))
+    return true;
+  tree pt = lookup_member (type, get_identifier ("promise_type"),
+			   /*protect=*/0, /*want_type=*/true, tf_none);
+  return pt != NULL_TREE && pt != error_mark_node;
+}
+
+/* Resolve EXPR to a canonical lock-object identifier: a VAR_DECL/PARM_DECL,
+   or a FIELD_DECL inside a coroutine frame (frame_ptr->lk_1_2).  */
+
+static tree
+cp_lock_var_id (tree expr, int depth = 0)
+{
+  if (!expr || depth > 8)
+    return NULL_TREE;
+  STRIP_NOPS (expr);
+  if (TREE_CODE (expr) == ADDR_EXPR)
+    return cp_lock_var_id (TREE_OPERAND (expr, 0), depth + 1);
+  if (TREE_CODE (expr) == COMPONENT_REF)
+    {
+      tree field = TREE_OPERAND (expr, 1);
+      if (TREE_CODE (field) == FIELD_DECL
+	  && cp_type_lock_object_p (TREE_TYPE (field)))
+	return field;
+    }
+  if (VAR_P (expr) || TREE_CODE (expr) == PARM_DECL)
+    return expr;
+  if (TREE_CODE (expr) == SSA_NAME)
+    {
+      if (SSA_NAME_IS_DEFAULT_DEF (expr))
+	return SSA_NAME_VAR (expr);
+      gimple *def = SSA_NAME_DEF_STMT (expr);
+      if (is_gimple_assign (def) && gimple_assign_single_p (def))
+	return cp_lock_var_id (gimple_assign_rhs1 (def), depth + 1);
+    }
+  return NULL_TREE;
+}
+
 /* Resolve EXPR to its underlying local VAR_DECL or PARM_DECL if any.  */
 
 static tree
@@ -808,6 +860,14 @@ cp_underlying_decl (tree expr, int depth = 0)
       gimple *def = SSA_NAME_DEF_STMT (expr);
       if (is_gimple_assign (def) && gimple_assign_single_p (def))
 	return cp_underlying_decl (gimple_assign_rhs1 (def), depth + 1);
+      if (gcall *c = dyn_cast<gcall *> (def))
+	{
+	  tree fn = gimple_call_fndecl (c);
+	  if (fn && (cp_decl_is_std_named_p (fn, "move")
+		     || cp_decl_is_std_named_p (fn, "forward"))
+	      && gimple_call_num_args (c) >= 1)
+	    return cp_underlying_decl (gimple_call_arg (c, 0), depth + 1);
+	}
     }
   return NULL_TREE;
 }
@@ -995,6 +1055,59 @@ cp_check_lambda_crossing (tree closure_var, tree closure_type,
   (void) enclosing_fndecl;
 }
 
+/* Collect thread-confined decls borrowed by a coroutine handle VAR_DECL
+   (Paper F §2-§4: Task t = f(x); -> t borrows x; co_await f(x) is scoped,
+   launching t across a thread boundary diagnoses x!).  */
+
+static void
+cp_collect_coro_handle_borrows (tree task_var, gimple *point,
+				vec<tree> *borrows_out)
+{
+  if (!task_var)
+    return;
+  basic_block bb;
+  FOR_EACH_BB_FN (bb, cfun)
+    for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
+	 gsi_next (&gsi))
+      {
+	gimple *s = gsi_stmt (gsi);
+	if (s == point)
+	  return;
+	gcall *call = dyn_cast<gcall *> (s);
+	if (!call || gimple_call_internal_p (call))
+	  continue;
+	tree fn = gimple_call_fndecl (call);
+	if (!fn)
+	  continue;
+	tree lhs = gimple_call_lhs (call);
+	if (!lhs || cp_underlying_decl (lhs) != task_var)
+	  continue;
+	tree ret_t = TREE_TYPE (TREE_TYPE (fn));
+	if (!cp_type_is_coro_handle_p (ret_t))
+	  continue;
+	/* Inspect pointer/reference arguments to the coroutine factory call.  */
+	tree arg_t = TYPE_ARG_TYPES (TREE_TYPE (fn));
+	bool is_mem = DECL_IOBJ_MEMBER_FUNCTION_P (fn);
+	unsigned start = is_mem ? 1 : 0;
+	if (is_mem && arg_t)
+	  arg_t = TREE_CHAIN (arg_t);
+	for (unsigned i = start; i < gimple_call_num_args (call); ++i,
+	     arg_t = arg_t ? TREE_CHAIN (arg_t) : NULL_TREE)
+	  {
+	    tree pt = (arg_t && TREE_VALUE (arg_t) != void_type_node)
+		      ? TREE_VALUE (arg_t) : NULL_TREE;
+	    if (!pt || (!POINTER_TYPE_P (pt) && !TYPE_REF_P (pt)))
+	      continue;
+	    tree a = gimple_call_arg (call, i);
+	    if (cp_ssa_from_now_exclusive_p (a))
+	      continue;
+	    tree d = cp_underlying_decl (a);
+	    if (d && !cp_decl_is_shareable_obj_p (d))
+	      borrows_out->safe_push (d);
+	  }
+      }
+}
+
 /* Check one argument crossing a thread boundary at STMT.  */
 
 static void
@@ -1019,6 +1132,39 @@ cp_check_crossing_arg (tree arg, tree param_type, gimple *stmt,
       tree cvar = cp_underlying_decl (arg);
       cp_check_lambda_crossing (cvar, TYPE_MAIN_VARIANT (base_type), stmt,
 				enclosing_fndecl, scoped_jthread, handoffs);
+      return;
+    }
+
+  /* Paper F §3.1: Coroutine handle launched across a thread boundary!  */
+  if (cp_type_is_coro_handle_p (base_type))
+    {
+      tree tvar = cp_underlying_decl (arg);
+      if (tvar)
+	{
+	  auto_vec<tree> borrows;
+	  cp_collect_coro_handle_borrows (tvar, stmt, &borrows);
+	  for (tree bd : borrows)
+	    {
+	      if (scoped_jthread
+		  && ((VAR_P (bd) && !is_global_var (bd))
+		      || TREE_CODE (bd) == PARM_DECL))
+		{
+		  cp_scoped_handoff h = { scoped_jthread, bd, stmt };
+		  handoffs->safe_push (h);
+		  continue;
+		}
+	      profiles_diagnostic_at (gimple_location (stmt),
+				      "std::concurrency",
+				      "coroutine handle %qD refers to "
+				      "thread-confined object %qD and cannot "
+				      "cross a thread boundary under the "
+				      "%<std::concurrency%> profile",
+				      tvar, bd);
+	    }
+	  if (!borrows.is_empty ())
+	    return;
+	}
+      /* A coroutine handle owning only value/shareable state moves cleanly!  */
       return;
     }
 
@@ -1287,13 +1433,43 @@ cp_check_scoped_jthread_handoffs (function *fun,
 }
 
 static bool
+cp_is_coro_synthesized_call_p (tree fn)
+{
+  if (!fn)
+    return false;
+  if (DECL_ARTIFICIAL (fn))
+    return true;
+  if (DECL_NAME (fn))
+    {
+      const char *id = IDENTIFIER_POINTER (DECL_NAME (fn));
+      if (strstr (id, ".actor") || strstr (id, ".destroy"))
+	return true;
+    }
+  if (DECL_CLASS_SCOPE_P (fn))
+    {
+      tree ctx = DECL_CONTEXT (fn);
+      if (TYPE_NAME (ctx) && DECL_NAME (TYPE_NAME (ctx))
+	  && strcmp (IDENTIFIER_POINTER (DECL_NAME (TYPE_NAME (ctx))),
+		     "promise_type") == 0)
+	return true;
+    }
+  return false;
+}
+
+static bool
 cp_callee_outside_dominion_p (tree fndecl)
 {
   if (!fndecl)
     return true;
   if (cp_in_std_namespace_p (fndecl))
     return false; /* Covered by [res.on.data.races] (Paper B §3.3).  */
-  if (fndecl_built_in_p (fndecl) || DECL_ARTIFICIAL (fndecl))
+  if (fndecl_built_in_p (fndecl) || DECL_ARTIFICIAL (fndecl)
+      || cp_is_coro_synthesized_call_p (fndecl))
+    return false;
+  /* A coroutine-handle-returning factory is lazy (Paper F §2, §4): its
+     arguments are checked if/when the handle is launched, not at creation!  */
+  if (TREE_TYPE (fndecl)
+      && cp_type_is_coro_handle_p (TREE_TYPE (TREE_TYPE (fndecl))))
     return false;
   if (profiles_header_exempt_p (DECL_SOURCE_LOCATION (fndecl),
 				"std::concurrency"))
@@ -2245,9 +2421,9 @@ cp_locking_step (gimple *stmt, vec<cp_lock_entry> *state,
   /* Clobber / end-of-lifetime releases any lock held by that var.  */
   if (gimple_clobber_p (stmt) && is_gimple_assign (stmt))
     {
-      tree lhs = gimple_assign_lhs (stmt);
-      if (VAR_P (lhs))
-	cp_remove_lock_var (state, lhs);
+      tree lk = cp_lock_var_id (gimple_assign_lhs (stmt));
+      if (lk)
+	cp_remove_lock_var (state, lk);
       return;
     }
 
@@ -2363,7 +2539,7 @@ cp_locking_step (gimple *stmt, vec<cp_lock_entry> *state,
 	{
 	  tree lhs = gimple_call_lhs (call);
 	  tree lk = gimple_call_num_args (call) >= 1
-		    ? cp_underlying_decl (gimple_call_arg (call, 0))
+		    ? cp_lock_var_id (gimple_call_arg (call, 0))
 		    : NULL_TREE;
 	  if (lhs && lk)
 	    cond_lock_map->put (lhs, lk);
@@ -2373,8 +2549,8 @@ cp_locking_step (gimple *stmt, vec<cp_lock_entry> *state,
       if (DECL_NAME (fn) == assign_op_identifier
 	  && gimple_call_num_args (call) >= 2)
 	{
-	  tree dst = cp_underlying_decl (gimple_call_arg (call, 0));
-	  tree src = cp_underlying_decl (gimple_call_arg (call, 1));
+	  tree dst = cp_lock_var_id (gimple_call_arg (call, 0));
+	  tree src = cp_lock_var_id (gimple_call_arg (call, 1));
 	  if (dst)
 	    {
 	      cp_remove_lock_var (state, dst);
@@ -2397,8 +2573,21 @@ cp_locking_step (gimple *stmt, vec<cp_lock_entry> *state,
   if (fn && DECL_DESTRUCTOR_P (fn) && cp_type_lock_object_p (DECL_CONTEXT (fn)))
     {
       if (gimple_call_num_args (call) >= 1)
-	if (tree lk = cp_underlying_decl (gimple_call_arg (call, 0)))
+	if (tree lk = cp_lock_var_id (gimple_call_arg (call, 0)))
 	  cp_remove_lock_var (state, lk);
+      return;
+    }
+
+  /* 4b. Paper F §5 (CP.52): holding a lock across a co_await suspension point
+     (await_suspend) is forbidden!  */
+  if (fn && DECL_IOBJ_MEMBER_FUNCTION_P (fn) && DECL_NAME (fn)
+      && strcmp (IDENTIFIER_POINTER (DECL_NAME (fn)), "await_suspend") == 0)
+    {
+      if (!exempt && cp_any_guard_held_p (*state))
+	profiles_diagnostic_at (loc, "std::concurrency",
+				"holding a lock across a %<co_await%> "
+				"suspension point is not permitted under the "
+				"%<std::concurrency%> profile");
       return;
     }
 
@@ -2406,7 +2595,7 @@ cp_locking_step (gimple *stmt, vec<cp_lock_entry> *state,
   if (fn && DECL_CONSTRUCTOR_P (fn) && cp_type_lock_object_p (DECL_CONTEXT (fn)))
     {
       tree lk_var = gimple_call_num_args (call) >= 1
-		    ? cp_underlying_decl (gimple_call_arg (call, 0))
+		    ? cp_lock_var_id (gimple_call_arg (call, 0))
 		    : NULL_TREE;
       tree cls = DECL_CONTEXT (fn);
       bool is_shared_lk = cp_type_is_std_class_p (cls, "shared_lock");
@@ -2760,6 +2949,7 @@ cp_locking_step (gimple *stmt, vec<cp_lock_entry> *state,
 	}
       if (!cp_in_std_namespace_p (fn) && !fndecl_built_in_p (fn)
 	  && !DECL_ARTIFICIAL (fn) && !DECL_DESTRUCTOR_P (fn)
+	  && !cp_is_coro_synthesized_call_p (fn)
 	  && !profiles_concurrency_fn_attr (fn, "requires_lock")
 	  && !profiles_concurrency_fn_attr (fn, "lockless")
 	  && !profiles_concurrency_fn_attr (fn, "lock_free"))
