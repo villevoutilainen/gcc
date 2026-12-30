@@ -847,7 +847,8 @@ cp_underlying_decl (tree expr, int depth = 0)
   if (!expr || depth > 8)
     return NULL_TREE;
   STRIP_NOPS (expr);
-  if (TREE_CODE (expr) == ADDR_EXPR)
+  if (TREE_CODE (expr) == ADDR_EXPR || TREE_CODE (expr) == MEM_REF
+      || TREE_CODE (expr) == INDIRECT_REF)
     return cp_underlying_decl (TREE_OPERAND (expr, 0), depth + 1);
   if (TREE_CODE (expr) == COMPONENT_REF || TREE_CODE (expr) == ARRAY_REF)
     return cp_underlying_decl (TREE_OPERAND (expr, 0), depth + 1);
