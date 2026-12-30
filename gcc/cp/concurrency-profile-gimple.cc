@@ -92,6 +92,7 @@ static bool
 cp_type_atomic_p (tree type)
 {
   return cp_type_is_std_class_p (type, "atomic")
+	 || cp_type_is_std_class_p (type, "__atomic_base")
 	 || cp_type_is_std_class_p (type, "atomic_ref");
 }
 
@@ -1946,6 +1947,152 @@ cp_remove_lock_var (vec<cp_lock_entry> *state, tree lk_var)
       state->unordered_remove (i - 1);
 }
 
+static bool
+cp_any_rcu_domain_held_p (const vec<cp_lock_entry> &state)
+{
+  for (unsigned i = 0; i < state.length (); ++i)
+    if (!state[i].conditional && state[i].guard.is_rcu_domain
+	&& state[i].mode >= CGM_EXISTENCE)
+      return true;
+  return false;
+}
+
+static bool
+cp_any_unique_guard_held_p (const vec<cp_lock_entry> &state)
+{
+  for (unsigned i = 0; i < state.length (); ++i)
+    if (!state[i].conditional && state[i].mode == CGM_UNIQUE)
+      return true;
+  return false;
+}
+
+/* Paper D §3: check accesses through a pointer to a std::rcu_obj_base-derived
+   object (e.g. n->key, n->next under RCU read-side critical section).  */
+
+static void
+cp_check_rcu_obj_access (tree expr, bool write_p,
+			 const vec<cp_lock_entry> &state,
+			 gimple *stmt, tree fndecl)
+{
+  if (!expr)
+    return;
+  tree cur = expr;
+  tree field = NULL_TREE;
+  while (TREE_CODE (cur) == COMPONENT_REF || TREE_CODE (cur) == ARRAY_REF
+	 || TREE_CODE (cur) == BIT_FIELD_REF
+	 || TREE_CODE (cur) == VIEW_CONVERT_EXPR)
+    {
+      if (TREE_CODE (cur) == COMPONENT_REF && !field)
+	field = TREE_OPERAND (cur, 1);
+      cur = TREE_OPERAND (cur, 0);
+    }
+  if (TREE_CODE (cur) != MEM_REF && TREE_CODE (cur) != INDIRECT_REF)
+    return;
+  tree obj_t = TREE_TYPE (cur);
+  if (!cp_type_derives_from_std_p (obj_t, "rcu_obj_base"))
+    return;
+  if ((DECL_CONSTRUCTOR_P (fndecl) || DECL_DESTRUCTOR_P (fndecl))
+      && cp_underlying_decl (TREE_OPERAND (cur, 0)) == DECL_ARGUMENTS (fndecl))
+    return;
+
+  location_t loc = gimple_location (stmt);
+  if (profiles_diagnostic_exempt_p (loc, fndecl, "std::concurrency"))
+    return;
+
+  /* Inside an updater holding a unique guard, writes/reads are permitted.  */
+  if (cp_any_unique_guard_held_p (state))
+    return;
+
+  if (!cp_any_rcu_domain_held_p (state))
+    {
+      if (field)
+	profiles_diagnostic_at (loc, "std::concurrency",
+				"accessing %qD of RCU-protected object %qT "
+				"outside an RCU read-side critical section, "
+				"not permitted under the %<std::concurrency%> "
+				"profile", field, TYPE_MAIN_VARIANT (obj_t));
+      else
+	profiles_diagnostic_at (loc, "std::concurrency",
+				"accessing RCU-protected object %qT outside "
+				"an RCU read-side critical section, not "
+				"permitted under the %<std::concurrency%> "
+				"profile", TYPE_MAIN_VARIANT (obj_t));
+      return;
+    }
+
+  /* Inside an RCU existence section: only reads of const or atomic subobjects
+     are permitted (Paper C §3.1, Paper D §3).  */
+  tree access_t = field ? TREE_TYPE (field) : TREE_TYPE (expr);
+  if (write_p)
+    {
+      if (field)
+	profiles_diagnostic_at (loc, "std::concurrency",
+				"modifying %qD of RCU-protected object under "
+				"an %<existence%> guard is not permitted under "
+				"the %<std::concurrency%> profile", field);
+      else
+	profiles_diagnostic_at (loc, "std::concurrency",
+				"modifying RCU-protected object under an "
+				"%<existence%> guard is not permitted under "
+				"the %<std::concurrency%> profile");
+      return;
+    }
+  if (!CP_TYPE_CONST_P (access_t) && !cp_type_atomic_p (access_t))
+    {
+      if (field)
+	profiles_diagnostic_at (loc, "std::concurrency",
+				"reading non-const, non-atomic member %qD of "
+				"RCU-protected object under an %<existence%> "
+				"guard is not permitted under the "
+				"%<std::concurrency%> profile", field);
+      else
+	profiles_diagnostic_at (loc, "std::concurrency",
+				"reading non-const, non-atomic RCU-protected "
+				"object under an %<existence%> guard is not "
+				"permitted under the %<std::concurrency%> "
+				"profile");
+    }
+}
+
+/* Paper D §2: enforce memory_order_seq_cst on atomic operations & fences.  */
+
+static void
+cp_check_memory_order_call (gcall *call, tree fn, location_t loc)
+{
+  if (!fn || !cp_in_std_namespace_p (fn))
+    return;
+  bool is_atomic_op = false;
+  if (DECL_IOBJ_MEMBER_FUNCTION_P (fn) && cp_type_atomic_p (DECL_CONTEXT (fn)))
+    is_atomic_op = true;
+  else if (cp_decl_is_std_named_p (fn, "atomic_thread_fence")
+	   || cp_decl_is_std_named_p (fn, "atomic_signal_fence")
+	   || (DECL_NAME (fn)
+	       && strncmp (IDENTIFIER_POINTER (DECL_NAME (fn)), "atomic_", 7)
+		  == 0))
+    is_atomic_op = true;
+  if (!is_atomic_op)
+    return;
+
+  for (unsigned i = 0; i < gimple_call_num_args (call); ++i)
+    {
+      tree arg = gimple_call_arg (call, i);
+      tree at = TYPE_MAIN_VARIANT (TREE_TYPE (arg));
+      if (TREE_CODE (at) != ENUMERAL_TYPE || !TYPE_NAME (at)
+	  || !DECL_NAME (TYPE_NAME (at)))
+	continue;
+      if (strcmp (IDENTIFIER_POINTER (DECL_NAME (TYPE_NAME (at))),
+		  "memory_order") != 0)
+	continue;
+      /* std::memory_order::seq_cst == 5 in libstdc++ bits/atomic_base.h.  */
+      if (TREE_CODE (arg) != INTEGER_CST || tree_to_shwi (arg) != 5)
+	profiles_diagnostic_at (loc, "std::concurrency",
+				"atomic operation uses a memory order other "
+				"than %<memory_order_seq_cst%>, not permitted "
+				"under the %<std::concurrency%> profile "
+				"without suppression");
+    }
+}
+
 /* Check whether an access to EXPR (WRITE_P = true for modification) violates
    its guard requirement under STATE.  */
 
@@ -1956,6 +2103,7 @@ cp_check_guarded_access (tree expr, bool write_p,
 {
   if (!expr)
     return;
+  cp_check_rcu_obj_access (expr, write_p, state, stmt, fndecl);
   cp_guard_key gkey;
   tree gdecl = NULL_TREE;
   if (!cp_access_guard_key (expr, fndecl, &gkey, &gdecl))
@@ -1995,6 +2143,10 @@ cp_check_guarded_access (tree expr, bool write_p,
 
   /* Read access.  */
   if (held == CGM_UNIQUE || held == CGM_SHARED)
+    return;
+  /* Paper D §3 dual-guarded atomic: std::atomic<Node*> head guarded by updater
+     mutex is readable under an RCU existence guard!  */
+  if (cp_type_atomic_p (TREE_TYPE (expr)) && cp_any_rcu_domain_held_p (state))
     return;
   if (held == CGM_EXISTENCE)
     {
@@ -2082,7 +2234,8 @@ cp_check_acquire_discipline (const cp_guard_key &new_g,
 static void
 cp_locking_step (gimple *stmt, vec<cp_lock_entry> *state,
 		 hash_map<tree, tree> *cond_lock_map,
-		 tree fndecl, bool check_p, bool fn_is_lockless)
+		 tree fndecl, bool check_p, bool fn_is_lockless,
+		 bool fn_is_lock_free)
 {
   location_t loc = gimple_location (stmt);
   bool exempt = !check_p
@@ -2112,7 +2265,11 @@ cp_locking_step (gimple *stmt, vec<cp_lock_entry> *state,
 	  if (TREE_CODE (op) == ADDR_EXPR)
 	    {
 	      tree inner = TREE_OPERAND (op, 0);
-	      bool mut_ref = !CP_TYPE_CONST_P (TREE_TYPE (inner));
+	      /* Taking &obj.atomic_field into a temporary SSA pointer before
+		 calling atomic::load() is not itself a write; writes/reads are
+		 checked at the atomic member call (or if atomic, read-only!).  */
+	      bool mut_ref = !CP_TYPE_CONST_P (TREE_TYPE (inner))
+			     && !cp_type_atomic_p (TREE_TYPE (inner));
 	      if (!exempt)
 		cp_check_guarded_access (inner, mut_ref, *state, stmt, fndecl);
 	    }
@@ -2131,6 +2288,49 @@ cp_locking_step (gimple *stmt, vec<cp_lock_entry> *state,
   if (!call || gimple_call_internal_p (call))
     return;
   tree fn = gimple_call_fndecl (call);
+
+  /* Paper D §2: check memory_order_seq_cst on atomic ops/fences.  */
+  if (!exempt && fn)
+    cp_check_memory_order_call (call, fn, loc);
+
+  /* Paper D §5: [[lock_free]] compositional checks (no waiting, only
+     [[lock_free]] / lock-free stdlib callees, always-lock-free atomics).  */
+  if (!exempt && fn_is_lock_free)
+    {
+      if (fn && DECL_IOBJ_MEMBER_FUNCTION_P (fn)
+	  && cp_type_atomic_p (DECL_CONTEXT (fn))
+	  && CLASSTYPE_TEMPLATE_INFO (DECL_CONTEXT (fn)))
+	{
+	  tree ta = INNERMOST_TEMPLATE_ARGS
+		      (CLASSTYPE_TI_ARGS (DECL_CONTEXT (fn)));
+	  if (TREE_VEC_LENGTH (ta) >= 1 && TYPE_P (TREE_VEC_ELT (ta, 0)))
+	    {
+	      tree vt = TREE_VEC_ELT (ta, 0);
+	      if (COMPLETE_TYPE_P (vt) && TYPE_SIZE_UNIT (vt)
+		  && tree_fits_uhwi_p (TYPE_SIZE_UNIT (vt))
+		  && tree_to_uhwi (TYPE_SIZE_UNIT (vt)) > 16)
+		profiles_diagnostic_at (loc, "std::concurrency",
+					"atomic operation on non-lock-free "
+					"type %qT is not permitted in a "
+					"%<[[lock_free]]%> function under the "
+					"%<std::concurrency%> profile", vt);
+	    }
+	}
+      if (!fn)
+	profiles_diagnostic_at (loc, "std::concurrency",
+				"indirect call is not permitted in a "
+				"%<[[lock_free]]%> function under the "
+				"%<std::concurrency%> profile");
+      else if (DECL_CONSTRUCTOR_P (fn)
+	       && cp_type_lock_object_p (DECL_CONTEXT (fn)))
+	{ /* Diagnosed by lockless check below.  */ }
+      else if (cp_is_waiting_call_p (call, fn))
+	profiles_diagnostic_at (loc, "std::concurrency",
+				"call to non-%<[[lock_free]]%> or waiting "
+				"function %qD is not permitted in a "
+				"%<[[lock_free]]%> function under the "
+				"%<std::concurrency%> profile", fn);
+    }
 
   /* 1. Direct mutex calls banned (Paper C §3.4).  */
   if (fn && cp_is_direct_mutex_method_p (fn))
@@ -2639,9 +2839,11 @@ cp_check_function_locking (function *fun)
      condition_variable mutex is held (Paper C §3.5).  */
   if (cp_cv_pred_lambdas && cp_cv_pred_lambdas->contains (fndecl))
     return;
+  bool fn_is_lock_free
+    = profiles_concurrency_fn_attr (fndecl, "lock_free") != NULL_TREE;
   bool fn_is_lockless
-    = profiles_concurrency_fn_attr (fndecl, "lockless") != NULL_TREE
-      || profiles_concurrency_fn_attr (fndecl, "lock_free") != NULL_TREE;
+    = fn_is_lock_free
+      || profiles_concurrency_fn_attr (fndecl, "lockless") != NULL_TREE;
 
   /* Build entry state from [[requires_lock(...)]] on fndecl and params.  */
   auto_vec<cp_lock_entry> entry_state;
@@ -2786,6 +2988,12 @@ cp_check_function_locking (function *fun)
 		cp_intersect_states (&cur, pred_state);
 	    }
 
+	  /* Do not initialize a block with empty state before any predecessor
+	     has been visited (prevents loop-body blocks ordered before their
+	     loop header from poisoning greatest-fixpoint intersection).  */
+	  if (first_pred)
+	    continue;
+
 	  if (!bb_visited[bb->index] || !cp_state_equal_p (bb_in[bb->index], cur))
 	    {
 	      bb_in[bb->index].truncate (0);
@@ -2798,7 +3006,8 @@ cp_check_function_locking (function *fun)
 	  for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
 	       gsi_next (&gsi))
 	    cp_locking_step (gsi_stmt (gsi), &out, &cond_lock_map, fndecl,
-			     /*check_p=*/false, fn_is_lockless);
+			     /*check_p=*/false, fn_is_lockless,
+			     fn_is_lock_free);
 
 	  if (!bb_visited[bb->index] || !cp_state_equal_p (bb_out[bb->index], out))
 	    {
@@ -2819,7 +3028,7 @@ cp_check_function_locking (function *fun)
       for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
 	   gsi_next (&gsi))
 	cp_locking_step (gsi_stmt (gsi), &state, &cond_lock_map, fndecl,
-			 /*check_p=*/true, fn_is_lockless);
+			 /*check_p=*/true, fn_is_lockless, fn_is_lock_free);
     }
 
   for (unsigned i = 0; i < n_bb; ++i)
@@ -2827,6 +3036,184 @@ cp_check_function_locking (function *fun)
       bb_in[i].release ();
       bb_out[i].release ();
     }
+}
+
+/* Paper D §4: Hazard-pointer protection epoch & existence-access checker.
+   Tracks pointers returned by std::hazard_pointer::protect()/try_protect():
+   1. Only const or atomic subobjects may be read through them (no writes,
+      no non-const/non-atomic member reads).
+   2. A subsequent protect()/try_protect()/reset_protection()/dtor on the same
+      hazard_pointer ends the epoch; any subsequent use of the old pointer is
+      diagnosed.  */
+
+struct cp_hp_binding
+{
+  tree ptr_id;      /* SSA_NAME or local VAR_DECL holding protected pointer.  */
+  tree hp_var;      /* Underlying hazard_pointer VAR_DECL.  */
+  bool ended;       /* true once hp started a new epoch or was reset/destroyed.  */
+};
+
+static void
+cp_check_function_hazard_pointers (function *fun)
+{
+  tree fndecl = fun->decl;
+  auto_vec<cp_hp_binding> bindings;
+  basic_block bb;
+
+  FOR_EACH_BB_FN (bb, fun)
+    for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
+	 gsi_next (&gsi))
+      {
+	gimple *stmt = gsi_stmt (gsi);
+	if (gimple_clobber_p (stmt))
+	  continue;
+	location_t loc = gimple_location (stmt);
+	bool exempt = profiles_diagnostic_exempt_p (loc, fndecl,
+						    "std::concurrency");
+
+	if (gcall *call = dyn_cast<gcall *> (stmt))
+	  {
+	    tree fn = gimple_call_fndecl (call);
+	    if (fn && DECL_IOBJ_MEMBER_FUNCTION_P (fn)
+		&& cp_type_is_std_class_p (DECL_CONTEXT (fn), "hazard_pointer")
+		&& gimple_call_num_args (call) >= 1)
+	      {
+		tree hp = cp_underlying_decl (gimple_call_arg (call, 0));
+		const char *id = DECL_NAME (fn)
+				 ? IDENTIFIER_POINTER (DECL_NAME (fn)) : "";
+		bool is_protect = strcmp (id, "protect") == 0
+				  || strcmp (id, "try_protect") == 0;
+		bool ends_epoch = is_protect
+				  || strcmp (id, "reset_protection") == 0
+				  || DECL_DESTRUCTOR_P (fn);
+		if (ends_epoch && hp)
+		  for (unsigned i = 0; i < bindings.length (); ++i)
+		    if (bindings[i].hp_var == hp)
+		      bindings[i].ended = true;
+		if (is_protect && hp)
+		  if (tree lhs = gimple_call_lhs (call))
+		    {
+		      cp_hp_binding b = { lhs, hp, false };
+		      bindings.safe_push (b);
+		    }
+		continue;
+	      }
+	  }
+
+	/* Propagate pointer copies p2 = p1.  */
+	if (is_gimple_assign (stmt) && gimple_assign_single_p (stmt))
+	  {
+	    tree lhs = gimple_assign_lhs (stmt);
+	    tree rhs = gimple_assign_rhs1 (stmt);
+	    for (unsigned i = 0; i < bindings.length (); ++i)
+	      if (bindings[i].ptr_id == rhs)
+		{
+		  if (!exempt && bindings[i].ended)
+		    profiles_diagnostic_at (loc, "std::concurrency",
+					    "use of hazard-pointer-protected "
+					    "pointer after its protection "
+					    "epoch ended, under the "
+					    "%<std::concurrency%> profile");
+		  cp_hp_binding copy = bindings[i];
+		  copy.ptr_id = lhs;
+		  bindings.safe_push (copy);
+		  break;
+		}
+	  }
+
+	if (exempt || bindings.is_empty ())
+	  continue;
+
+	/* Check dereferences through any tracked hazard-protected pointer.  */
+	auto check_deref = [&] (tree op, bool write_p)
+	  {
+	    if (!op)
+	      return;
+	    tree cur = op;
+	    tree field = NULL_TREE;
+	    while (TREE_CODE (cur) == COMPONENT_REF
+		   || TREE_CODE (cur) == ARRAY_REF
+		   || TREE_CODE (cur) == BIT_FIELD_REF
+		   || TREE_CODE (cur) == VIEW_CONVERT_EXPR)
+	      {
+		if (TREE_CODE (cur) == COMPONENT_REF && !field)
+		  field = TREE_OPERAND (cur, 1);
+		cur = TREE_OPERAND (cur, 0);
+	      }
+	    if (TREE_CODE (cur) != MEM_REF && TREE_CODE (cur) != INDIRECT_REF)
+	      return;
+	    tree base = TREE_OPERAND (cur, 0);
+	    for (unsigned i = 0; i < bindings.length (); ++i)
+	      if (bindings[i].ptr_id == base)
+		{
+		  if (bindings[i].ended)
+		    {
+		      profiles_diagnostic_at (loc, "std::concurrency",
+					      "use of hazard-pointer-protected "
+					      "pointer after its protection "
+					      "epoch ended, under the "
+					      "%<std::concurrency%> profile");
+		      return;
+		    }
+		  tree at = field ? TREE_TYPE (field) : TREE_TYPE (op);
+		  if (write_p)
+		    profiles_diagnostic_at (loc, "std::concurrency",
+					    "modifying object protected by a "
+					    "hazard pointer (%<existence%> "
+					    "guard) is not permitted under the "
+					    "%<std::concurrency%> profile");
+		  else if (!CP_TYPE_CONST_P (at) && !cp_type_atomic_p (at))
+		    profiles_diagnostic_at (loc, "std::concurrency",
+					    "reading non-const, non-atomic "
+					    "member %qD under a hazard-pointer "
+					    "%<existence%> guard is not "
+					    "permitted under the "
+					    "%<std::concurrency%> profile",
+					    field ? field : base);
+		  return;
+		}
+	  };
+
+	if (is_gimple_assign (stmt))
+	  {
+	    check_deref (gimple_assign_lhs (stmt), /*write_p=*/true);
+	    for (unsigned i = 1; i < gimple_num_ops (stmt); ++i)
+	      {
+		tree op = gimple_op (stmt, i);
+		if (op && TREE_CODE (op) == ADDR_EXPR)
+		  {
+		    tree inner = TREE_OPERAND (op, 0);
+		    check_deref (inner,
+				 !CP_TYPE_CONST_P (TREE_TYPE (inner))
+				 && !cp_type_atomic_p (TREE_TYPE (inner)));
+		  }
+		else
+		  check_deref (op, /*write_p=*/false);
+	      }
+	  }
+	else if (gcall *call = dyn_cast<gcall *> (stmt))
+	  {
+	    tree fn = gimple_call_fndecl (call);
+	    bool is_mem = fn && DECL_IOBJ_MEMBER_FUNCTION_P (fn);
+	    for (unsigned i = 0; i < gimple_call_num_args (call); ++i)
+	      {
+		tree a = gimple_call_arg (call, i);
+		if (TREE_CODE (a) == ADDR_EXPR)
+		  {
+		    bool mut = (i == 0 && is_mem) ? !DECL_CONST_MEMFUNC_P (fn)
+						  : true;
+		    if (i == 0 && is_mem && cp_type_atomic_p (DECL_CONTEXT (fn))
+			&& DECL_NAME (fn)
+			&& strcmp (IDENTIFIER_POINTER (DECL_NAME (fn)), "load")
+			   == 0)
+		      mut = false;
+		    check_deref (TREE_OPERAND (a, 0), mut);
+		  }
+		else
+		  check_deref (a, /*write_p=*/false);
+	      }
+	  }
+      }
 }
 
 namespace {
@@ -2863,6 +3250,7 @@ public:
   {
     cp_check_function_sharing (fun);
     cp_check_function_locking (fun);
+    cp_check_function_hazard_pointers (fun);
     return 0;
   }
 };
