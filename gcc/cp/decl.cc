@@ -13121,14 +13121,19 @@ grokfndecl (tree ctype,
       = { "confined", "cross_thread", "exclusive", "requires_lock" };
     tree conc_list = NULL_TREE;
     unsigned pos = 1;
-    for (t = parms; t; t = DECL_CHAIN (t), ++pos)
-      for (const char *aname : conc_parm_attrs)
-	if (tree a = lookup_attribute (aname, DECL_ATTRIBUTES (t)))
-	  conc_list
-	    = tree_cons (build_int_cst (integer_type_node, pos),
-			 tree_cons (get_identifier (aname), TREE_VALUE (a),
-				    NULL_TREE),
-			 conc_list);
+    for (t = parms; t; t = DECL_CHAIN (t))
+      {
+	if (DECL_ARTIFICIAL (t) && DECL_NAME (t) == this_identifier)
+	  continue;
+	for (const char *aname : conc_parm_attrs)
+	  if (tree a = lookup_attribute (aname, DECL_ATTRIBUTES (t)))
+	    conc_list
+	      = tree_cons (build_int_cst (integer_type_node, pos),
+			   tree_cons (get_identifier (aname), TREE_VALUE (a),
+				      NULL_TREE),
+			   conc_list);
+	++pos;
+      }
     if (conc_list)
       DECL_ATTRIBUTES (decl)
 	= tree_cons (get_identifier ("profiles_concurrency_param_attrs"),
