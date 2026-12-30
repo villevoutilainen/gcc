@@ -1086,7 +1086,8 @@ cp_collect_coro_handle_borrows (tree task_var, gimple *point,
 	if (!call || gimple_call_internal_p (call))
 	  continue;
 	tree fn = gimple_call_fndecl (call);
-	if (!fn)
+	if (!fn || cp_decl_is_std_named_p (fn, "move")
+	    || cp_decl_is_std_named_p (fn, "forward"))
 	  continue;
 	/* Copy/move ctor into task_var temporary: Task::Task(&D.1, &t).  */
 	if (DECL_CONSTRUCTOR_P (fn) && gimple_call_num_args (call) >= 2
@@ -1120,7 +1121,7 @@ cp_collect_coro_handle_borrows (tree task_var, gimple *point,
 	    if (cp_ssa_from_now_exclusive_p (a))
 	      continue;
 	    tree d = cp_underlying_decl (a);
-	    if (d && !cp_decl_is_shareable_obj_p (d))
+	    if (d && d != task_var && !cp_decl_is_shareable_obj_p (d))
 	      borrows_out->safe_push (d);
 	  }
       }
