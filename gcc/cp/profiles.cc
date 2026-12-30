@@ -1692,9 +1692,25 @@ profiles_diagnostic_exempt_p (location_t loc, tree fndecl,
 {
   if (profiles_header_exempt_p (loc, profile_name))
     return true;
-  return fndecl
-	 && profiles_header_exempt_p (DECL_SOURCE_LOCATION (fndecl),
-				      profile_name);
+  if (fndecl && profiles_header_exempt_p (DECL_SOURCE_LOCATION (fndecl),
+					  profile_name))
+    return true;
+  if (fndecl && DECL_CLASS_SCOPE_P (fndecl))
+    {
+      unsigned bit = profiles_lookup (profile_name);
+      if (bit)
+	for (tree a = TYPE_ATTRIBUTES (DECL_CONTEXT (fndecl)); a;
+	     a = TREE_CHAIN (a))
+	  if (get_attribute_namespace (a) == profiles_identifier
+	      && is_attribute_p ("suppress", get_attribute_name (a))
+	      && TREE_VALUE (a) && TREE_VALUE (a) != error_mark_node)
+	    {
+	      tree name_id = TREE_VALUE (TREE_VALUE (a));
+	      if (name_id && profiles_lookup (IDENTIFIER_POINTER (name_id)) == bit)
+		return true;
+	    }
+    }
+  return false;
 }
 
 #include "gt-cp-profiles.h"

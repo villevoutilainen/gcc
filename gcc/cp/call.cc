@@ -12710,6 +12710,9 @@ skip_prune:
   if (orig_args != NULL)
     release_tree_vector (orig_args);
 
+  if (profiles_active_p ("std::concurrency") && call && call != error_mark_node)
+    profiles_concurrency_note_call (call);
+
   return call;
 }
 

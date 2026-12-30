@@ -1476,6 +1476,1359 @@ cp_check_function_sharing (function *fun)
     cp_check_scoped_jthread_handoffs (fun, handoffs);
 }
 
+/* -------------------------------------------------------------------------
+   Paper C: Locking, RAII Ownership Dataflow, Guard Guarantees, Condition
+   Variables, Unknown Code, Lock Ordering, and Locking Disciplines
+   ------------------------------------------------------------------------- */
+
+enum cp_guard_mode
+{
+  CGM_NONE = 0,
+  CGM_EXISTENCE = 1,
+  CGM_SHARED = 2,
+  CGM_UNIQUE = 3
+};
+
+struct cp_guard_key
+{
+  tree decl;     /* FIELD_DECL or VAR_DECL of the guard (or NULL for global RCU).  */
+  tree receiver; /* Enclosing object decl for FIELD_DECL (e.g. 'this' or 'a'), or NULL.  */
+  bool is_rcu_domain;
+
+  bool operator== (const cp_guard_key &o) const
+  {
+    if (is_rcu_domain || o.is_rcu_domain)
+      return is_rcu_domain && o.is_rcu_domain && decl == o.decl;
+    if (decl != o.decl)
+      return false;
+    if (receiver == o.receiver)
+      return true;
+    return !receiver || !o.receiver;
+  }
+};
+
+struct cp_lock_entry
+{
+  tree lock_var;              /* Local/param lock-object VAR_DECL/PARM_DECL, or NULL for [[requires_lock]].  */
+  cp_guard_key guard;
+  cp_guard_mode mode;
+  bool conditional;           /* true if try_to_lock / timed / unannotated return until tested.  */
+};
+
+/* Resolve an identifier name GNAME (from [[guarded_by(m)]], [[requires_lock(m)]],
+   [[acquired_after(m)]]) in the context of FNDECL / CLASS_TYPE.  */
+
+static tree
+cp_resolve_guard_name (const char *gname, tree cls, tree fndecl)
+{
+  if (!gname)
+    return NULL_TREE;
+  /* Handle dotted name like "a.m" -> look up field "m" in type of param "a".  */
+  if (const char *dot = strchr (gname, '.'))
+    {
+      size_t plen = (size_t) (dot - gname);
+      const char *fname = dot + 1;
+      if (fndecl)
+	for (tree p = DECL_ARGUMENTS (fndecl); p; p = DECL_CHAIN (p))
+	  if (DECL_NAME (p)
+	      && strlen (IDENTIFIER_POINTER (DECL_NAME (p))) == plen
+	      && strncmp (IDENTIFIER_POINTER (DECL_NAME (p)), gname, plen) == 0)
+	    {
+	      tree pt = TREE_TYPE (p);
+	      if (TYPE_REF_P (pt) || POINTER_TYPE_P (pt))
+		pt = TREE_TYPE (pt);
+	      pt = TYPE_MAIN_VARIANT (pt);
+	      if (CLASS_TYPE_P (pt))
+		for (tree f = TYPE_FIELDS (pt); f; f = DECL_CHAIN (f))
+		  if (TREE_CODE (f) == FIELD_DECL && DECL_NAME (f)
+		      && strcmp (IDENTIFIER_POINTER (DECL_NAME (f)), fname) == 0)
+		    return f;
+	    }
+    }
+  if (cls && CLASS_TYPE_P (cls))
+    for (tree f = TYPE_FIELDS (cls); f; f = DECL_CHAIN (f))
+      if ((TREE_CODE (f) == FIELD_DECL || VAR_P (f)) && DECL_NAME (f)
+	  && strcmp (IDENTIFIER_POINTER (DECL_NAME (f)), gname) == 0)
+	return f;
+  if (fndecl && DECL_CLASS_SCOPE_P (fndecl))
+    {
+      tree c = DECL_CONTEXT (fndecl);
+      for (tree f = TYPE_FIELDS (c); f; f = DECL_CHAIN (f))
+	if ((TREE_CODE (f) == FIELD_DECL || VAR_P (f)) && DECL_NAME (f)
+	    && strcmp (IDENTIFIER_POINTER (DECL_NAME (f)), gname) == 0)
+	  return f;
+    }
+  /* Check global namespace variables recorded in cp_guards_attr_vars or lookup.  */
+  tree id = get_identifier (gname);
+  tree found = lookup_qualified_name (global_namespace, id);
+  if (found && found != error_mark_node && VAR_P (found))
+    return found;
+  return NULL_TREE;
+}
+
+/* Extract the guard key for a guard expression passed to a lock constructor
+   (e.g. &m, &this->m, &a.m, or rcu_default_domain()).  */
+
+static bool
+cp_extract_guard_key (tree expr, cp_guard_key *out, int depth = 0)
+{
+  if (!expr || depth > 8)
+    return false;
+  STRIP_NOPS (expr);
+  if (TREE_CODE (expr) == ADDR_EXPR)
+    return cp_extract_guard_key (TREE_OPERAND (expr, 0), out, depth + 1);
+  if (TREE_CODE (expr) == COMPONENT_REF)
+    {
+      tree field = TREE_OPERAND (expr, 1);
+      if (TREE_CODE (field) == FIELD_DECL)
+	{
+	  tree base = TREE_OPERAND (expr, 0);
+	  if (TREE_CODE (base) == MEM_REF || TREE_CODE (base) == INDIRECT_REF)
+	    base = TREE_OPERAND (base, 0);
+	  tree recv = cp_underlying_decl (base);
+	  out->decl = field;
+	  out->receiver = recv;
+	  out->is_rcu_domain = cp_type_is_std_class_p (TREE_TYPE (field),
+						       "rcu_domain");
+	  return true;
+	}
+    }
+  if (VAR_P (expr) || TREE_CODE (expr) == PARM_DECL)
+    {
+      tree t = TREE_TYPE (expr);
+      if (TYPE_REF_P (t) || POINTER_TYPE_P (t))
+	t = TREE_TYPE (t);
+      out->decl = expr;
+      out->receiver = NULL_TREE;
+      out->is_rcu_domain = cp_type_is_std_class_p (t, "rcu_domain");
+      return true;
+    }
+  if (TREE_CODE (expr) == SSA_NAME)
+    {
+      if (SSA_NAME_IS_DEFAULT_DEF (expr))
+	{
+	  tree v = SSA_NAME_VAR (expr);
+	  if (v)
+	    return cp_extract_guard_key (v, out, depth + 1);
+	  return false;
+	}
+      gimple *def = SSA_NAME_DEF_STMT (expr);
+      if (is_gimple_assign (def) && gimple_assign_single_p (def))
+	return cp_extract_guard_key (gimple_assign_rhs1 (def), out, depth + 1);
+      if (gcall *c = dyn_cast<gcall *> (def))
+	{
+	  tree fn = gimple_call_fndecl (c);
+	  if (fn && cp_decl_is_std_named_p (fn, "rcu_default_domain"))
+	    {
+	      out->decl = NULL_TREE;
+	      out->receiver = NULL_TREE;
+	      out->is_rcu_domain = true;
+	      return true;
+	    }
+	}
+    }
+  return false;
+}
+
+/* Return the guard decl protecting ACCESS_EXPR (if any), setting GUARD_OUT.  */
+
+static bool
+cp_access_guard_key (tree access_expr, tree fndecl, cp_guard_key *guard_out,
+		     tree *guarded_decl_out)
+{
+  if (!access_expr)
+    return false;
+  tree cur = access_expr;
+  while (TREE_CODE (cur) == ARRAY_REF || TREE_CODE (cur) == BIT_FIELD_REF
+	 || TREE_CODE (cur) == VIEW_CONVERT_EXPR)
+    cur = TREE_OPERAND (cur, 0);
+
+  if (TREE_CODE (cur) == COMPONENT_REF)
+    {
+      tree field = TREE_OPERAND (cur, 1);
+      tree obj = TREE_OPERAND (cur, 0);
+      tree cls = TYPE_MAIN_VARIANT (TREE_TYPE (obj));
+      tree base = obj;
+      if (TREE_CODE (base) == MEM_REF || TREE_CODE (base) == INDIRECT_REF)
+	base = TREE_OPERAND (base, 0);
+      tree recv = cp_underlying_decl (base);
+      if (TREE_CODE (field) == FIELD_DECL)
+	{
+	  if (tree gb = lookup_attribute ("guarded_by", DECL_ATTRIBUTES (field)))
+	    if (TREE_VALUE (gb) && TREE_VALUE (TREE_VALUE (gb)))
+	      {
+		const char *gn
+		  = IDENTIFIER_POINTER (TREE_VALUE (TREE_VALUE (gb)));
+		tree gdecl = cp_resolve_guard_name (gn, cls, fndecl);
+		if (gdecl)
+		  {
+		    guard_out->decl = gdecl;
+		    guard_out->receiver
+		      = (TREE_CODE (gdecl) == FIELD_DECL) ? recv : NULL_TREE;
+		    guard_out->is_rcu_domain
+		      = cp_type_is_std_class_p (TREE_TYPE (gdecl), "rcu_domain");
+		    *guarded_decl_out = field;
+		    return true;
+		  }
+	      }
+	  if (CLASS_TYPE_P (cls) && DECL_NAME (field))
+	    {
+	      const char *fn = IDENTIFIER_POINTER (DECL_NAME (field));
+	      for (tree f = TYPE_FIELDS (cls); f; f = DECL_CHAIN (f))
+		if (TREE_CODE (f) == FIELD_DECL)
+		  if (tree g = lookup_attribute ("guards", DECL_ATTRIBUTES (f)))
+		    for (tree e = TREE_VALUE (g); e; e = TREE_CHAIN (e))
+		      if (TREE_VALUE (e)
+			  && strcmp (IDENTIFIER_POINTER (TREE_VALUE (e)), fn)
+			     == 0)
+			{
+			  guard_out->decl = f;
+			  guard_out->receiver = recv;
+			  guard_out->is_rcu_domain
+			    = cp_type_is_std_class_p (TREE_TYPE (f),
+						      "rcu_domain");
+			  *guarded_decl_out = field;
+			  return true;
+			}
+	    }
+	}
+      /* Check enclosing object too (e.g. a.log.push_back where log is guarded).  */
+      if (cp_access_guard_key (obj, fndecl, guard_out, guarded_decl_out))
+	return true;
+    }
+
+  if (VAR_P (cur))
+    {
+      if (tree gb = lookup_attribute ("guarded_by", DECL_ATTRIBUTES (cur)))
+	if (TREE_VALUE (gb) && TREE_VALUE (TREE_VALUE (gb)))
+	  {
+	    const char *gn = IDENTIFIER_POINTER (TREE_VALUE (TREE_VALUE (gb)));
+	    tree gdecl = cp_resolve_guard_name (gn, NULL_TREE, fndecl);
+	    if (gdecl)
+	      {
+		guard_out->decl = gdecl;
+		guard_out->receiver = NULL_TREE;
+		guard_out->is_rcu_domain
+		  = cp_type_is_std_class_p (TREE_TYPE (gdecl), "rcu_domain");
+		*guarded_decl_out = cur;
+		return true;
+	      }
+	  }
+      if (DECL_NAME (cur))
+	{
+	  const char *vn = IDENTIFIER_POINTER (DECL_NAME (cur));
+	  tree ctx = DECL_CONTEXT (cur);
+	  for (tree gvar : cp_guards_attr_vars)
+	    {
+	      if (DECL_CONTEXT (gvar) != ctx)
+		continue;
+	      if (tree g = lookup_attribute ("guards", DECL_ATTRIBUTES (gvar)))
+		for (tree e = TREE_VALUE (g); e; e = TREE_CHAIN (e))
+		  if (TREE_VALUE (e)
+		      && strcmp (IDENTIFIER_POINTER (TREE_VALUE (e)), vn) == 0)
+		    {
+		      guard_out->decl = gvar;
+		      guard_out->receiver = NULL_TREE;
+		      guard_out->is_rcu_domain
+			= cp_type_is_std_class_p (TREE_TYPE (gvar),
+						  "rcu_domain");
+		      *guarded_decl_out = cur;
+		      return true;
+		    }
+	    }
+	}
+    }
+  return false;
+}
+
+static cp_guard_mode
+cp_held_mode_for (const vec<cp_lock_entry> &state, const cp_guard_key &key)
+{
+  cp_guard_mode best = CGM_NONE;
+  for (unsigned i = 0; i < state.length (); ++i)
+    if (!state[i].conditional && state[i].guard == key
+	&& state[i].mode > best)
+      best = state[i].mode;
+  return best;
+}
+
+static bool
+cp_any_guard_held_p (const vec<cp_lock_entry> &state,
+		     bool *any_shared_or_exist_out = NULL)
+{
+  bool any = false;
+  bool se = false;
+  for (unsigned i = 0; i < state.length (); ++i)
+    if (!state[i].conditional && state[i].mode != CGM_NONE)
+      {
+	any = true;
+	if (state[i].mode == CGM_SHARED || state[i].mode == CGM_EXISTENCE)
+	  se = true;
+      }
+  if (any_shared_or_exist_out)
+    *any_shared_or_exist_out = se;
+  return any;
+}
+
+static unsigned
+cp_held_mutex_count (const vec<cp_lock_entry> &state)
+{
+  unsigned n = 0;
+  for (unsigned i = 0; i < state.length (); ++i)
+    if (!state[i].conditional && state[i].mode != CGM_NONE
+	&& !state[i].guard.is_rcu_domain)
+      ++n;
+  return n;
+}
+
+/* True if guard B is declared [[acquired_after(A)]] (transitively).  */
+
+static bool
+cp_guard_acquired_after_p (tree b, tree a, tree fndecl, int depth = 0)
+{
+  if (!b || !a || depth > 8)
+    return false;
+  tree cls = (TREE_CODE (b) == FIELD_DECL) ? DECL_CONTEXT (b) : NULL_TREE;
+  for (tree attr = lookup_attribute ("acquired_after", DECL_ATTRIBUTES (b));
+       attr; attr = lookup_attribute ("acquired_after", TREE_CHAIN (attr)))
+    for (tree e = TREE_VALUE (attr); e; e = TREE_CHAIN (e))
+      if (TREE_VALUE (e))
+	{
+	  tree prev = cp_resolve_guard_name
+			(IDENTIFIER_POINTER (TREE_VALUE (e)), cls, fndecl);
+	  if (prev == a)
+	    return true;
+	  if (prev && cp_guard_acquired_after_p (prev, a, fndecl, depth + 1))
+	    return true;
+	}
+  return false;
+}
+
+static bool
+cp_is_waiting_call_p (gcall *call, tree fn)
+{
+  if (!fn)
+    return true;
+  if (profiles_concurrency_fn_attr (fn, "lock_free"))
+    return false;
+  if (DECL_CONSTRUCTOR_P (fn))
+    {
+      tree ctx = DECL_CONTEXT (fn);
+      if (cp_type_lock_object_p (ctx))
+	{
+	  /* try_to_lock does not wait; unconditional mutex lock does.  */
+	  for (unsigned i = 1; i < gimple_call_num_args (call); ++i)
+	    {
+	      tree at = TREE_TYPE (gimple_call_arg (call, i));
+	      if (TYPE_REF_P (at) || POINTER_TYPE_P (at))
+		at = TREE_TYPE (at);
+	      if (cp_type_is_std_class_p (at, "try_to_lock_t")
+		  || cp_type_is_std_class_p (at, "adopt_lock_t")
+		  || cp_type_is_std_class_p (at, "rcu_domain"))
+		return false;
+	    }
+	  if (gimple_call_num_args (call) >= 2)
+	    {
+	      tree a1 = TREE_TYPE (gimple_call_arg (call, 1));
+	      if (TYPE_REF_P (a1) || POINTER_TYPE_P (a1))
+		a1 = TREE_TYPE (a1);
+	      if (cp_type_lock_object_p (a1))
+		return false; /* Move ctor does not wait.  */
+	      return true;
+	    }
+	}
+      return false;
+    }
+  if (DECL_DESTRUCTOR_P (fn))
+    return cp_type_is_std_class_p (DECL_CONTEXT (fn), "jthread");
+  if (DECL_NAME (fn))
+    {
+      const char *id = IDENTIFIER_POINTER (DECL_NAME (fn));
+      if (cp_in_std_namespace_p (fn))
+	{
+	  tree ctx = DECL_CLASS_SCOPE_P (fn) ? DECL_CONTEXT (fn) : NULL_TREE;
+	  if (ctx
+	      && (cp_type_is_std_class_p (ctx, "condition_variable")
+		  || cp_type_is_std_class_p (ctx, "condition_variable_any")
+		  || cp_type_is_std_class_p (ctx, "latch")
+		  || cp_type_is_std_class_p (ctx, "barrier")
+		  || cp_type_is_std_class_p (ctx, "future")
+		  || cp_type_is_std_class_p (ctx, "shared_future")
+		  || cp_type_is_std_class_p (ctx, "atomic"))
+	      && (strcmp (id, "wait") == 0 || strcmp (id, "wait_for") == 0
+		  || strcmp (id, "wait_until") == 0
+		  || strcmp (id, "arrive_and_wait") == 0
+		  || strcmp (id, "get") == 0))
+	    return true;
+	  if (ctx && cp_type_is_std_class_p (ctx, "counting_semaphore")
+	      && strcmp (id, "acquire") == 0)
+	    return true;
+	  if (ctx
+	      && (cp_type_is_std_class_p (ctx, "jthread")
+		  || cp_type_is_std_class_p (ctx, "thread"))
+	      && strcmp (id, "join") == 0)
+	    return true;
+	  return false;
+	}
+    }
+  if (fndecl_built_in_p (fn) || DECL_ARTIFICIAL (fn))
+    return false;
+  /* Non-stdlib function not declared [[lock_free]] may wait.  */
+  return true;
+}
+
+static bool
+cp_is_direct_mutex_method_p (tree fn)
+{
+  if (!fn || !DECL_IOBJ_MEMBER_FUNCTION_P (fn)
+      || DECL_CONSTRUCTOR_P (fn) || DECL_DESTRUCTOR_P (fn)
+      || !DECL_NAME (fn))
+    return false;
+  if (!cp_type_mutex_types_p (DECL_CONTEXT (fn)))
+    return false;
+  const char *id = IDENTIFIER_POINTER (DECL_NAME (fn));
+  return strcmp (id, "lock") == 0 || strcmp (id, "unlock") == 0
+	 || strcmp (id, "try_lock") == 0 || strcmp (id, "try_lock_for") == 0
+	 || strcmp (id, "try_lock_until") == 0
+	 || strcmp (id, "lock_shared") == 0
+	 || strcmp (id, "unlock_shared") == 0
+	 || strcmp (id, "try_lock_shared") == 0
+	 || strcmp (id, "try_lock_shared_for") == 0
+	 || strcmp (id, "try_lock_shared_until") == 0;
+}
+
+static bool
+cp_is_forbidden_lock_obj_method_p (tree fn)
+{
+  if (!fn || !DECL_IOBJ_MEMBER_FUNCTION_P (fn)
+      || DECL_CONSTRUCTOR_P (fn) || DECL_DESTRUCTOR_P (fn)
+      || !DECL_NAME (fn))
+    return false;
+  if (!cp_type_lock_object_p (DECL_CONTEXT (fn)))
+    return false;
+  const char *id = IDENTIFIER_POINTER (DECL_NAME (fn));
+  return strcmp (id, "lock") == 0 || strcmp (id, "unlock") == 0
+	 || strcmp (id, "release") == 0 || strcmp (id, "try_lock") == 0
+	 || strcmp (id, "try_lock_for") == 0
+	 || strcmp (id, "try_lock_until") == 0;
+}
+
+static cp_guard_mode
+cp_parse_acquires_mode (tree attr)
+{
+  if (!attr || !TREE_VALUE (attr) || !TREE_VALUE (TREE_VALUE (attr)))
+    return CGM_UNIQUE;
+  const char *k = IDENTIFIER_POINTER (TREE_VALUE (TREE_VALUE (attr)));
+  if (strcmp (k, "shared") == 0)
+    return CGM_SHARED;
+  if (strcmp (k, "existence") == 0)
+    return CGM_EXISTENCE;
+  return CGM_UNIQUE;
+}
+
+static bool
+cp_state_equal_p (const vec<cp_lock_entry> &a, const vec<cp_lock_entry> &b)
+{
+  if (a.length () != b.length ())
+    return false;
+  for (unsigned i = 0; i < a.length (); ++i)
+    if (a[i].lock_var != b[i].lock_var || !(a[i].guard == b[i].guard)
+	|| a[i].mode != b[i].mode || a[i].conditional != b[i].conditional)
+      return false;
+  return true;
+}
+
+static void
+cp_remove_lock_var (vec<cp_lock_entry> *state, tree lk_var)
+{
+  for (unsigned i = state->length (); i > 0; --i)
+    if ((*state)[i - 1].lock_var == lk_var)
+      state->unordered_remove (i - 1);
+}
+
+/* Check whether an access to EXPR (WRITE_P = true for modification) violates
+   its guard requirement under STATE.  */
+
+static void
+cp_check_guarded_access (tree expr, bool write_p,
+			 const vec<cp_lock_entry> &state,
+			 gimple *stmt, tree fndecl)
+{
+  if (!expr)
+    return;
+  cp_guard_key gkey;
+  tree gdecl = NULL_TREE;
+  if (!cp_access_guard_key (expr, fndecl, &gkey, &gdecl))
+    return;
+  /* Inside a class's own ctor or dtor, accessing this->member is thread-confined
+     (Paper C §5 p. 15).  */
+  if ((DECL_CONSTRUCTOR_P (fndecl) || DECL_DESTRUCTOR_P (fndecl))
+      && TREE_CODE (gdecl) == FIELD_DECL
+      && gkey.receiver && TREE_CODE (gkey.receiver) == PARM_DECL
+      && DECL_NAME (gkey.receiver) == this_identifier)
+    return;
+
+  location_t loc = gimple_location (stmt);
+  if (profiles_diagnostic_exempt_p (loc, fndecl, "std::concurrency"))
+    return;
+
+  cp_guard_mode held = cp_held_mode_for (state, gkey);
+  if (write_p)
+    {
+      if (held == CGM_UNIQUE)
+	return;
+      if (held == CGM_SHARED || held == CGM_EXISTENCE)
+	profiles_diagnostic_at (loc, "std::concurrency",
+				"modifying %qD requires a %<unique%> guard on "
+				"%qD (currently held in %s mode), under the "
+				"%<std::concurrency%> profile",
+				gdecl, gkey.decl,
+				held == CGM_SHARED ? "shared" : "existence");
+      else
+	profiles_diagnostic_at (loc, "std::concurrency",
+				"accessing guarded object %qD without holding "
+				"%qD, not permitted under the "
+				"%<std::concurrency%> profile",
+				gdecl, gkey.decl);
+      return;
+    }
+
+  /* Read access.  */
+  if (held == CGM_UNIQUE || held == CGM_SHARED)
+    return;
+  if (held == CGM_EXISTENCE)
+    {
+      tree at = TREE_TYPE (expr);
+      if (CP_TYPE_CONST_P (at) || cp_type_atomic_p (at))
+	return;
+      profiles_diagnostic_at (loc, "std::concurrency",
+			      "reading non-const, non-atomic %qD under an "
+			      "%<existence%> guard is not permitted under the "
+			      "%<std::concurrency%> profile", gdecl);
+      return;
+    }
+  profiles_diagnostic_at (loc, "std::concurrency",
+			  "accessing guarded object %qD without holding %qD, "
+			  "not permitted under the %<std::concurrency%> "
+			  "profile", gdecl, gkey.decl);
+}
+
+/* Check lock acquisition against locking discipline & [[acquired_after]].  */
+
+static void
+cp_check_acquire_discipline (const cp_guard_key &new_g,
+			     const vec<cp_lock_entry> &state,
+			     location_t loc, tree fndecl)
+{
+  profiles_locking_discipline disc = profiles_get_locking_discipline ();
+  if (!new_g.is_rcu_domain)
+    {
+      if (disc == PLD_NONE)
+	{
+	  profiles_diagnostic_at (loc, "std::concurrency",
+				  "locking primitives are not permitted under "
+				  "%<std::concurrency(locking: none)%>");
+	  return;
+	}
+      if (disc == PLD_PARTITIONED && new_g.decl && DECL_LANG_SPECIFIC (new_g.decl)
+	  && DECL_MODULE_IMPORT_P (new_g.decl))
+	{
+	  profiles_diagnostic_at (loc, "std::concurrency",
+				  "acquiring lock %qD declared in another "
+				  "module is not permitted under "
+				  "%<std::concurrency(locking: partitioned)%>",
+				  new_g.decl);
+	  return;
+	}
+      if (disc == PLD_ONE_AT_A_TIME && cp_held_mutex_count (state) >= 1)
+	{
+	  profiles_diagnostic_at (loc, "std::concurrency",
+				  "holding more than one mutex simultaneously "
+				  "is not permitted under "
+				  "%<std::concurrency(locking: one_at_a_time)%>");
+	  return;
+	}
+      if (disc != PLD_DYNAMIC && new_g.decl)
+	for (unsigned i = 0; i < state.length (); ++i)
+	  {
+	    if (state[i].conditional || state[i].mode == CGM_NONE
+		|| state[i].guard.is_rcu_domain || !state[i].guard.decl)
+	      continue;
+	    tree held_d = state[i].guard.decl;
+	    if (held_d == new_g.decl)
+	      continue;
+	    if (cp_guard_acquired_after_p (held_d, new_g.decl, fndecl))
+	      profiles_diagnostic_at (loc, "std::concurrency",
+				      "lock order violated: %qD acquired while "
+				      "%qD (%<[[acquired_after]]%>) is already "
+				      "held, under the %<std::concurrency%> "
+				      "profile", new_g.decl, held_d);
+	    else if (disc == PLD_HIERARCHY
+		     && !cp_guard_acquired_after_p (new_g.decl, held_d, fndecl))
+	      profiles_diagnostic_at (loc, "std::concurrency",
+				      "acquiring %qD while %qD is held without "
+				      "a declared %<[[acquired_after]]%> order "
+				      "under %<std::concurrency(locking: "
+				      "hierarchy)%>", new_g.decl, held_d);
+	  }
+    }
+}
+
+/* Step STATE across one GIMPLE statement STMT.  When CHECK_P is true, emit
+   diagnostics for violations at STMT.  Returns the lock_var (if any) whose
+   owns_lock() / operator bool() test result is stored in a GIMPLE_COND
+   operand (tracked in COND_LOCK_MAP).  */
+
+static void
+cp_locking_step (gimple *stmt, vec<cp_lock_entry> *state,
+		 hash_map<tree, tree> *cond_lock_map,
+		 tree fndecl, bool check_p, bool fn_is_lockless)
+{
+  location_t loc = gimple_location (stmt);
+  bool exempt = !check_p
+		|| profiles_diagnostic_exempt_p (loc, fndecl,
+						 "std::concurrency");
+
+  /* Clobber / end-of-lifetime releases any lock held by that var.  */
+  if (gimple_clobber_p (stmt) && is_gimple_assign (stmt))
+    {
+      tree lhs = gimple_assign_lhs (stmt);
+      if (VAR_P (lhs))
+	cp_remove_lock_var (state, lhs);
+      return;
+    }
+
+  /* Plain GIMPLE assignment: check guarded LHS write and RHS read.  */
+  if (is_gimple_assign (stmt))
+    {
+      tree lhs = gimple_assign_lhs (stmt);
+      if (!exempt)
+	cp_check_guarded_access (lhs, /*write_p=*/true, *state, stmt, fndecl);
+      for (unsigned i = 1; i < gimple_num_ops (stmt); ++i)
+	{
+	  tree op = gimple_op (stmt, i);
+	  if (!op)
+	    continue;
+	  if (TREE_CODE (op) == ADDR_EXPR)
+	    {
+	      tree inner = TREE_OPERAND (op, 0);
+	      bool mut_ref = !CP_TYPE_CONST_P (TREE_TYPE (inner));
+	      if (!exempt)
+		cp_check_guarded_access (inner, mut_ref, *state, stmt, fndecl);
+	    }
+	  else if (!exempt)
+	    cp_check_guarded_access (op, /*write_p=*/false, *state, stmt,
+				     fndecl);
+	}
+      /* Propagate owns_lock() bool SSA copy.  */
+      if (gimple_assign_single_p (stmt) && TREE_CODE (lhs) == SSA_NAME)
+	if (tree *lk = cond_lock_map->get (gimple_assign_rhs1 (stmt)))
+	  cond_lock_map->put (lhs, *lk);
+      return;
+    }
+
+  gcall *call = dyn_cast<gcall *> (stmt);
+  if (!call || gimple_call_internal_p (call))
+    return;
+  tree fn = gimple_call_fndecl (call);
+
+  /* 1. Direct mutex calls banned (Paper C §3.4).  */
+  if (fn && cp_is_direct_mutex_method_p (fn))
+    {
+      if (!exempt)
+	profiles_diagnostic_at (loc, "std::concurrency",
+				"direct call to mutex member function %qD is "
+				"not permitted under the %<std::concurrency%> "
+				"profile; use an RAII lock object", fn);
+      return;
+    }
+
+  /* 2. Forbidden post-construction lock-object methods (lock/unlock/release).  */
+  if (fn && cp_is_forbidden_lock_obj_method_p (fn))
+    {
+      if (!exempt)
+	profiles_diagnostic_at (loc, "std::concurrency",
+				"calling %qD on a lock object after "
+				"construction is not permitted under the "
+				"%<std::concurrency%> profile", fn);
+      return;
+    }
+
+  /* 3. Lock-object ownership test: owns_lock() / operator bool().  */
+  if (fn && DECL_IOBJ_MEMBER_FUNCTION_P (fn)
+      && cp_type_lock_object_p (DECL_CONTEXT (fn)))
+    {
+      const char *id = DECL_NAME (fn) ? IDENTIFIER_POINTER (DECL_NAME (fn)) : "";
+      if (DECL_CONV_FN_P (fn) || strcmp (id, "owns_lock") == 0)
+	{
+	  tree lhs = gimple_call_lhs (call);
+	  tree lk = gimple_call_num_args (call) >= 1
+		    ? cp_underlying_decl (gimple_call_arg (call, 0))
+		    : NULL_TREE;
+	  if (lhs && lk)
+	    cond_lock_map->put (lhs, lk);
+	  return;
+	}
+      /* Move-assignment (e.g. lk = {}): reset or transfer lock state.  */
+      if (DECL_NAME (fn) == assign_op_identifier
+	  && gimple_call_num_args (call) >= 2)
+	{
+	  tree dst = cp_underlying_decl (gimple_call_arg (call, 0));
+	  tree src = cp_underlying_decl (gimple_call_arg (call, 1));
+	  if (dst)
+	    {
+	      cp_remove_lock_var (state, dst);
+	      if (src)
+		for (unsigned i = 0; i < state->length (); ++i)
+		  if ((*state)[i].lock_var == src)
+		    {
+		      cp_lock_entry moved = (*state)[i];
+		      moved.lock_var = dst;
+		      state->safe_push (moved);
+		    }
+	      if (src)
+		cp_remove_lock_var (state, src);
+	    }
+	  return;
+	}
+    }
+
+  /* 4. Lock-object destructor releases its held guards.  */
+  if (fn && DECL_DESTRUCTOR_P (fn) && cp_type_lock_object_p (DECL_CONTEXT (fn)))
+    {
+      if (gimple_call_num_args (call) >= 1)
+	if (tree lk = cp_underlying_decl (gimple_call_arg (call, 0)))
+	  cp_remove_lock_var (state, lk);
+      return;
+    }
+
+  /* 5. Lock-object constructor acquires guard(s).  */
+  if (fn && DECL_CONSTRUCTOR_P (fn) && cp_type_lock_object_p (DECL_CONTEXT (fn)))
+    {
+      tree lk_var = gimple_call_num_args (call) >= 1
+		    ? cp_underlying_decl (gimple_call_arg (call, 0))
+		    : NULL_TREE;
+      tree cls = DECL_CONTEXT (fn);
+      bool is_shared_lk = cp_type_is_std_class_p (cls, "shared_lock");
+
+      /* Default ctor (no mutex args): unowned lock object.  */
+      if (gimple_call_num_args (call) <= 1)
+	return;
+
+      /* Move ctor from another lock object: transfer state.  */
+      tree a1t = TREE_TYPE (gimple_call_arg (call, 1));
+      if (TYPE_REF_P (a1t) || POINTER_TYPE_P (a1t))
+	a1t = TREE_TYPE (a1t);
+      if (cp_type_lock_object_p (a1t))
+	{
+	  tree src = cp_underlying_decl (gimple_call_arg (call, 1));
+	  if (lk_var && src)
+	    {
+	      for (unsigned i = 0; i < state->length (); ++i)
+		if ((*state)[i].lock_var == src)
+		  {
+		    cp_lock_entry e = (*state)[i];
+		    e.lock_var = lk_var;
+		    state->safe_push (e);
+		  }
+	      cp_remove_lock_var (state, src);
+	    }
+	  return;
+	}
+
+      /* Unnamed temporary lock object (e.g. std::lock_guard<mutex>{m};),
+	 skipping NRVO / return-slot construction in a lock-returning fn.  */
+      if (!exempt && lk_var && VAR_P (lk_var) && DECL_ARTIFICIAL (lk_var)
+	  && !DECL_NAME (lk_var)
+	  && !cp_type_lock_object_p (TREE_TYPE (TREE_TYPE (fndecl))))
+	profiles_diagnostic_at (loc, "std::concurrency",
+				"unnamed lock object is destroyed immediately "
+				"and not permitted under the "
+				"%<std::concurrency%> profile");
+
+      /* Check for defer_lock / try_to_lock / timed constructors.  */
+      bool is_cond = false;
+      for (unsigned i = 1; i < gimple_call_num_args (call); ++i)
+	{
+	  tree at = TREE_TYPE (gimple_call_arg (call, i));
+	  if (TYPE_REF_P (at) || POINTER_TYPE_P (at))
+	    at = TREE_TYPE (at);
+	  if (cp_type_is_std_class_p (at, "defer_lock_t"))
+	    {
+	      if (!exempt)
+		profiles_diagnostic_at (loc, "std::concurrency",
+					"%<std::defer_lock%> is not permitted "
+					"under the %<std::concurrency%> "
+					"profile");
+	      return;
+	    }
+	  if (cp_type_is_std_class_p (at, "try_to_lock_t")
+	      || cp_type_is_std_class_p (at, "duration")
+	      || cp_type_is_std_class_p (at, "time_point"))
+	    is_cond = true;
+	}
+
+      if (!exempt && fn_is_lockless)
+	profiles_diagnostic_at (loc, "std::concurrency",
+				"%<[[lockless]]%> function %qD cannot acquire "
+				"a lock under the %<std::concurrency%> "
+				"profile", fndecl);
+
+      /* No-waiting check if already holding shared/existence guard.  */
+      bool se_held = false;
+      if (!exempt && !is_cond && cp_any_guard_held_p (*state, &se_held)
+	  && se_held && cp_is_waiting_call_p (call, fn))
+	profiles_diagnostic_at (loc, "std::concurrency",
+				"acquiring a lock while holding a %<shared%> "
+				"or %<existence%> guard may wait, not "
+				"permitted under the %<std::concurrency%> "
+				"profile");
+
+      /* Extract all guard arguments (scoped_lock can acquire >1 atomically!).  */
+      auto_vec<cp_guard_key> acquired;
+      for (unsigned i = 1; i < gimple_call_num_args (call); ++i)
+	{
+	  tree arg = gimple_call_arg (call, i);
+	  tree at = TREE_TYPE (arg);
+	  if (TYPE_REF_P (at) || POINTER_TYPE_P (at))
+	    at = TREE_TYPE (at);
+	  if (cp_type_is_std_class_p (at, "try_to_lock_t")
+	      || cp_type_is_std_class_p (at, "adopt_lock_t")
+	      || cp_type_is_std_class_p (at, "duration")
+	      || cp_type_is_std_class_p (at, "time_point"))
+	    continue;
+	  cp_guard_key gk;
+	  if (cp_extract_guard_key (arg, &gk))
+	    acquired.safe_push (gk);
+	}
+
+      for (unsigned i = 0; i < acquired.length (); ++i)
+	{
+	  if (!exempt)
+	    cp_check_acquire_discipline (acquired[i], *state, loc, fndecl);
+	  cp_guard_mode mode = acquired[i].is_rcu_domain ? CGM_EXISTENCE
+			       : (is_shared_lk ? CGM_SHARED : CGM_UNIQUE);
+	  cp_lock_entry e = { lk_var, acquired[i], mode, is_cond };
+	  state->safe_push (e);
+	}
+      return;
+    }
+
+  /* 6. Condition variable rules (Paper C §3.5).  */
+  if (fn && DECL_IOBJ_MEMBER_FUNCTION_P (fn) && DECL_NAME (fn))
+    {
+      tree ctx = DECL_CONTEXT (fn);
+      const char *id = IDENTIFIER_POINTER (DECL_NAME (fn));
+      bool is_cv = cp_type_is_std_class_p (ctx, "condition_variable");
+      bool is_cva = cp_type_is_std_class_p (ctx, "condition_variable_any");
+      if ((is_cv || is_cva)
+	  && (strcmp (id, "wait") == 0 || strcmp (id, "wait_for") == 0
+	      || strcmp (id, "wait_until") == 0))
+	{
+	  unsigned min_args_with_pred = (strcmp (id, "wait") == 0) ? 3 : 4;
+	  if (!exempt && gimple_call_num_args (call) < min_args_with_pred)
+	    profiles_diagnostic_at (loc, "std::concurrency",
+				    "%qD must be called with a predicate under "
+				    "the %<std::concurrency%> profile", fn);
+	  if (!exempt && is_cva && gimple_call_num_args (call) >= 2)
+	    {
+	      tree lkt = TREE_TYPE (gimple_call_arg (call, 1));
+	      if (TYPE_REF_P (lkt) || POINTER_TYPE_P (lkt))
+		lkt = TREE_TYPE (lkt);
+	      lkt = TYPE_MAIN_VARIANT (lkt);
+	      if (cp_type_is_std_class_p (lkt, "unique_lock")
+		  && CLASSTYPE_TEMPLATE_INFO (lkt))
+		{
+		  tree ta = INNERMOST_TEMPLATE_ARGS (CLASSTYPE_TI_ARGS (lkt));
+		  if (TREE_VEC_LENGTH (ta) >= 1
+		      && cp_type_is_std_class_p (TREE_VEC_ELT (ta, 0), "mutex"))
+		    profiles_diagnostic_at (loc, "std::concurrency",
+					    "%<std::condition_variable_any%> "
+					    "on plain %<std::mutex%> is not "
+					    "permitted under the "
+					    "%<std::concurrency%> profile; use "
+					    "%<std::condition_variable%>");
+		}
+	    }
+	  bool se_held = false;
+	  if (!exempt && cp_any_guard_held_p (*state, &se_held) && se_held)
+	    profiles_diagnostic_at (loc, "std::concurrency",
+				    "waiting on condition variable while "
+				    "holding a %<shared%> or %<existence%> "
+				    "guard is not permitted under the "
+				    "%<std::concurrency%> profile");
+	  return;
+	}
+    }
+
+  /* 7. No-waiting rule under shared / existence guard (Paper C §3.1).  */
+  bool se_held = false;
+  bool any_held = cp_any_guard_held_p (*state, &se_held);
+  if (!exempt && se_held && cp_is_waiting_call_p (call, fn))
+    {
+      if (fn)
+	profiles_diagnostic_at (loc, "std::concurrency",
+				"waiting operation %qD is not permitted while "
+				"holding a %<shared%> or %<existence%> guard "
+				"under the %<std::concurrency%> profile", fn);
+      else
+	profiles_diagnostic_at (loc, "std::concurrency",
+				"indirect call may wait and is not permitted "
+				"while holding a %<shared%> or %<existence%> "
+				"guard under the %<std::concurrency%> profile");
+    }
+
+  /* 8. Check guarded member/var accesses in call arguments & receiver.  */
+  if (!exempt)
+    {
+      bool is_mem = fn && DECL_IOBJ_MEMBER_FUNCTION_P (fn);
+      tree arg_t = fn ? TYPE_ARG_TYPES (TREE_TYPE (fn)) : NULL_TREE;
+      for (unsigned i = 0; i < gimple_call_num_args (call); ++i,
+	   arg_t = arg_t ? TREE_CHAIN (arg_t) : NULL_TREE)
+	{
+	  tree a = gimple_call_arg (call, i);
+	  if (TREE_CODE (a) == ADDR_EXPR)
+	    {
+	      tree inner = TREE_OPERAND (a, 0);
+	      bool mut = true;
+	      if (i == 0 && is_mem)
+		mut = !DECL_CONST_MEMFUNC_P (fn);
+	      else if (arg_t && TREE_VALUE (arg_t) != void_type_node)
+		{
+		  tree pt = TREE_VALUE (arg_t);
+		  if ((POINTER_TYPE_P (pt) || TYPE_REF_P (pt))
+		      && CP_TYPE_CONST_P (TREE_TYPE (pt)))
+		    mut = false;
+		}
+	      cp_check_guarded_access (inner, mut, *state, stmt, fndecl);
+	    }
+	  else
+	    cp_check_guarded_access (a, /*write_p=*/false, *state, stmt,
+				     fndecl);
+	}
+    }
+
+  /* 9. Function returning a lock object by value (Paper C §3.4: hold/hold_if_idle).  */
+  if (fn)
+    {
+      tree ret_t = TREE_TYPE (TREE_TYPE (fn));
+      if (cp_type_lock_object_p (ret_t))
+	{
+	  tree dst_lk = gimple_call_lhs (call)
+			? cp_underlying_decl (gimple_call_lhs (call))
+			: NULL_TREE;
+	  /* RVO hidden return-slot arg 0 on non-member or arg 0/1.  */
+	  if (!dst_lk && gimple_call_return_slot_opt_p (call)
+	      && gimple_call_lhs (call))
+	    dst_lk = cp_underlying_decl (gimple_call_lhs (call));
+	  tree acq = profiles_concurrency_fn_attr (fn, "acquires");
+	  tree try_acq = profiles_concurrency_fn_attr (fn, "try_acquires");
+	  bool is_cond = (acq == NULL_TREE) || (try_acq != NULL_TREE);
+	  cp_guard_mode mode = acq ? cp_parse_acquires_mode (acq)
+			       : (try_acq ? cp_parse_acquires_mode (try_acq)
+					  : (cp_type_is_std_class_p
+					       (ret_t, "shared_lock")
+					     ? CGM_SHARED : CGM_UNIQUE));
+	  /* Infer guarded mutex from first reference argument if it holds a
+	     mutex member (e.g. hold(Account& a) -> a.m).  */
+	  cp_guard_key gk = { NULL_TREE, NULL_TREE, false };
+	  for (unsigned i = 0; i < gimple_call_num_args (call); ++i)
+	    {
+	      tree a = gimple_call_arg (call, i);
+	      tree at = TREE_TYPE (a);
+	      if (TYPE_REF_P (at) || POINTER_TYPE_P (at))
+		at = TREE_TYPE (at);
+	      at = TYPE_MAIN_VARIANT (at);
+	      if (cp_type_valid_guard_p (at))
+		{
+		  if (cp_extract_guard_key (a, &gk))
+		    break;
+		}
+	      else if (CLASS_TYPE_P (at))
+		{
+		  for (tree f = TYPE_FIELDS (at); f; f = DECL_CHAIN (f))
+		    if (TREE_CODE (f) == FIELD_DECL
+			&& cp_type_valid_guard_p (TREE_TYPE (f)))
+		      {
+			gk.decl = f;
+			gk.receiver = cp_underlying_decl (a);
+			gk.is_rcu_domain
+			  = cp_type_is_std_class_p (TREE_TYPE (f),
+						    "rcu_domain");
+			break;
+		      }
+		  if (gk.decl)
+		    break;
+		}
+	    }
+	  if (dst_lk && (gk.decl || gk.is_rcu_domain))
+	    {
+	      cp_lock_entry e = { dst_lk, gk, mode, is_cond };
+	      state->safe_push (e);
+	    }
+	  return;
+	}
+    }
+
+  /* 10. [[requires_lock(g)]] caller check (Paper C §3.3).  */
+  if (!exempt && fn)
+    {
+      if (tree rl = profiles_concurrency_fn_attr (fn, "requires_lock"))
+	{
+	  tree cls = DECL_CLASS_SCOPE_P (fn) ? DECL_CONTEXT (fn) : NULL_TREE;
+	  tree recv = (DECL_IOBJ_MEMBER_FUNCTION_P (fn)
+		       && gimple_call_num_args (call) >= 1)
+		      ? cp_underlying_decl (gimple_call_arg (call, 0))
+		      : NULL_TREE;
+	  for (tree e = TREE_VALUE (rl); e; e = TREE_CHAIN (e))
+	    if (TREE_VALUE (e))
+	      {
+		const char *gn = IDENTIFIER_POINTER (TREE_VALUE (e));
+		tree gd = cp_resolve_guard_name (gn, cls, fn);
+		if (gd)
+		  {
+		    cp_guard_key req
+		      = { gd, (TREE_CODE (gd) == FIELD_DECL) ? recv : NULL_TREE,
+			  cp_type_is_std_class_p (TREE_TYPE (gd),
+						  "rcu_domain") };
+		    if (cp_held_mode_for (*state, req) == CGM_NONE)
+		      profiles_diagnostic_at (loc, "std::concurrency",
+					      "calling %qD requires holding "
+					      "guard %qD, under the "
+					      "%<std::concurrency%> profile",
+					      fn, gd);
+		  }
+	      }
+	}
+      /* Check [[requires_lock]] on lock-object parameters.  */
+      bool is_mem = DECL_IOBJ_MEMBER_FUNCTION_P (fn);
+      unsigned first = is_mem ? 1 : 0;
+      for (unsigned i = first; i < gimple_call_num_args (call); ++i)
+	{
+	  unsigned pos = is_mem ? i : (i + 1);
+	  if (profiles_concurrency_param_attr_p (fn, pos, "requires_lock"))
+	    {
+	      tree lk_arg = cp_underlying_decl (gimple_call_arg (call, i));
+	      bool owns = false;
+	      if (lk_arg)
+		for (unsigned j = 0; j < state->length (); ++j)
+		  if ((*state)[j].lock_var == lk_arg && !(*state)[j].conditional
+		      && (*state)[j].mode != CGM_NONE)
+		    {
+		      owns = true;
+		      break;
+		    }
+	      if (!owns)
+		profiles_diagnostic_at (loc, "std::concurrency",
+					"argument %u to %qD requires an owning "
+					"lock object (%<[[requires_lock]]%>), "
+					"under the %<std::concurrency%> "
+					"profile", pos, fn);
+	    }
+	}
+    }
+
+  /* 11. Never call unknown code while holding a lock (Paper C §3.6).  */
+  if (!exempt && any_held)
+    {
+      bool is_indirect = !fn || (DECL_VIRTUAL_P (fn)
+				 && TREE_CODE (gimple_call_fn (call))
+				    == OBJ_TYPE_REF);
+      if (is_indirect)
+	{
+	  profiles_diagnostic_at (loc, "std::concurrency",
+				  "calling unknown code (virtual or indirect "
+				  "call) while holding a lock is not permitted "
+				  "under the %<std::concurrency%> profile");
+	  return;
+	}
+      /* Calling a std::function / move_only_function parameter is unknown code!  */
+      if (DECL_IOBJ_MEMBER_FUNCTION_P (fn)
+	  && (cp_type_is_std_class_p (DECL_CONTEXT (fn), "function")
+	      || cp_type_is_std_class_p (DECL_CONTEXT (fn),
+					 "move_only_function")
+	      || cp_type_is_std_class_p (DECL_CONTEXT (fn),
+					 "copyable_function"))
+	  && DECL_NAME (fn)
+	  && strcmp (IDENTIFIER_POINTER (DECL_NAME (fn)), "operator()") == 0)
+	{
+	  profiles_diagnostic_at (loc, "std::concurrency",
+				  "invoking callable %qD while holding a lock "
+				  "is not permitted under the "
+				  "%<std::concurrency%> profile", fn);
+	  return;
+	}
+      if (!cp_in_std_namespace_p (fn) && !fndecl_built_in_p (fn)
+	  && !DECL_ARTIFICIAL (fn) && !DECL_DESTRUCTOR_P (fn)
+	  && !profiles_concurrency_fn_attr (fn, "requires_lock")
+	  && !profiles_concurrency_fn_attr (fn, "lockless")
+	  && !profiles_concurrency_fn_attr (fn, "lock_free"))
+	profiles_diagnostic_at (loc, "std::concurrency",
+				"calling unannotated function %qD while "
+				"holding a lock is not permitted under the "
+				"%<std::concurrency%> profile (declare "
+				"%<[[lockless]]%>, %<[[lock_free]]%>, or "
+				"%<[[requires_lock(...)]]%>)", fn);
+    }
+}
+
+/* Intersect held-lock sets from two predecessors (all-branches-executed).  */
+
+static void
+cp_intersect_states (vec<cp_lock_entry> *dst, const vec<cp_lock_entry> &src)
+{
+  for (unsigned i = dst->length (); i > 0; --i)
+    {
+      cp_lock_entry &d = (*dst)[i - 1];
+      bool found = false;
+      for (unsigned j = 0; j < src.length (); ++j)
+	if (src[j].lock_var == d.lock_var && src[j].guard == d.guard)
+	  {
+	    found = true;
+	    if (src[j].conditional)
+	      d.conditional = true;
+	    if (src[j].mode < d.mode)
+	      d.mode = src[j].mode;
+	    break;
+	  }
+      if (!found)
+	dst->unordered_remove (i - 1);
+    }
+}
+
+static hash_set<tree> *cp_cv_pred_lambdas;
+
+void
+profiles_concurrency_note_call (tree call)
+{
+  if (!call || TREE_CODE (call) != CALL_EXPR)
+    return;
+  tree fn = get_callee_fndecl (call);
+  if (!fn || !DECL_IOBJ_MEMBER_FUNCTION_P (fn) || !DECL_NAME (fn))
+    return;
+  tree ctx = DECL_CONTEXT (fn);
+  if (!cp_type_is_std_class_p (ctx, "condition_variable")
+      && !cp_type_is_std_class_p (ctx, "condition_variable_any"))
+    return;
+  const char *id = IDENTIFIER_POINTER (DECL_NAME (fn));
+  if (strcmp (id, "wait") != 0 && strcmp (id, "wait_for") != 0
+      && strcmp (id, "wait_until") != 0)
+    return;
+  int nargs = call_expr_nargs (call);
+  if (nargs < 3)
+    return;
+  tree pred = CALL_EXPR_ARG (call, nargs - 1);
+  tree pt = TREE_TYPE (pred);
+  if (TYPE_REF_P (pt) || POINTER_TYPE_P (pt))
+    pt = TREE_TYPE (pt);
+  pt = TYPE_MAIN_VARIANT (pt);
+  if (CLASS_TYPE_P (pt) && LAMBDA_TYPE_P (pt))
+    if (tree op = lambda_function (pt))
+      {
+	if (!cp_cv_pred_lambdas)
+	  cp_cv_pred_lambdas = new hash_set<tree>;
+	cp_cv_pred_lambdas->add (op);
+      }
+}
+
+static void
+cp_check_function_locking (function *fun)
+{
+  tree fndecl = fun->decl;
+  /* Condition-variable wait predicate lambdas execute while the caller's
+     condition_variable mutex is held (Paper C §3.5).  */
+  if (cp_cv_pred_lambdas && cp_cv_pred_lambdas->contains (fndecl))
+    return;
+  bool fn_is_lockless
+    = profiles_concurrency_fn_attr (fndecl, "lockless") != NULL_TREE
+      || profiles_concurrency_fn_attr (fndecl, "lock_free") != NULL_TREE;
+
+  /* Build entry state from [[requires_lock(...)]] on fndecl and params.  */
+  auto_vec<cp_lock_entry> entry_state;
+  if (tree rl = profiles_concurrency_fn_attr (fndecl, "requires_lock"))
+    {
+      tree cls = DECL_CLASS_SCOPE_P (fndecl) ? DECL_CONTEXT (fndecl) : NULL_TREE;
+      tree this_p = (DECL_IOBJ_MEMBER_FUNCTION_P (fndecl)
+		     && DECL_ARGUMENTS (fndecl))
+		    ? DECL_ARGUMENTS (fndecl) : NULL_TREE;
+      for (tree e = TREE_VALUE (rl); e; e = TREE_CHAIN (e))
+	if (TREE_VALUE (e))
+	  {
+	    const char *gn = IDENTIFIER_POINTER (TREE_VALUE (e));
+	    tree gd = cp_resolve_guard_name (gn, cls, fndecl);
+	    if (gd)
+	      {
+		cp_guard_key gk
+		  = { gd, (TREE_CODE (gd) == FIELD_DECL) ? this_p : NULL_TREE,
+		      cp_type_is_std_class_p (TREE_TYPE (gd), "rcu_domain") };
+		cp_lock_entry le
+		  = { NULL_TREE, gk,
+		      gk.is_rcu_domain ? CGM_EXISTENCE : CGM_UNIQUE, false };
+		entry_state.safe_push (le);
+	      }
+	  }
+    }
+  {
+    unsigned pos = 1;
+    for (tree p = DECL_ARGUMENTS (fndecl); p; p = DECL_CHAIN (p), ++pos)
+      {
+	if (DECL_ARTIFICIAL (p) && DECL_NAME (p) == this_identifier)
+	  {
+	    --pos;
+	    continue;
+	  }
+	tree rl_args = NULL_TREE;
+	if (profiles_concurrency_param_attr_p (fndecl, pos, "requires_lock",
+					       &rl_args))
+	  {
+	    tree pt = TREE_TYPE (p);
+	    if (TYPE_REF_P (pt) || POINTER_TYPE_P (pt))
+	      pt = TREE_TYPE (pt);
+	    cp_guard_mode mode = cp_type_is_std_class_p (pt, "shared_lock")
+				 ? CGM_SHARED : CGM_UNIQUE;
+	    if (rl_args)
+	      {
+		for (tree e = rl_args; e; e = TREE_CHAIN (e))
+		  if (TREE_VALUE (e))
+		    {
+		      tree gd = cp_resolve_guard_name
+				  (IDENTIFIER_POINTER (TREE_VALUE (e)),
+				   NULL_TREE, fndecl);
+		      if (gd)
+			{
+			  cp_guard_key gk = { gd, NULL_TREE, false };
+			  cp_lock_entry le = { p, gk, mode, false };
+			  entry_state.safe_push (le);
+			}
+		    }
+	      }
+	    else
+	      {
+		cp_guard_key gk = { NULL_TREE, NULL_TREE, false };
+		cp_lock_entry le = { p, gk, mode, false };
+		entry_state.safe_push (le);
+	      }
+	  }
+      }
+  }
+
+  unsigned n_bb = last_basic_block_for_fn (fun);
+  auto_vec<vec<cp_lock_entry> > bb_in;
+  auto_vec<vec<cp_lock_entry> > bb_out;
+  auto_vec<bool> bb_visited;
+  bb_in.safe_grow_cleared (n_bb);
+  bb_out.safe_grow_cleared (n_bb);
+  bb_visited.safe_grow_cleared (n_bb);
+
+  hash_map<tree, tree> cond_lock_map;
+
+  /* Iterative fixpoint over CFG (converges in 1-2 rounds for normal code).  */
+  bool changed = true;
+  unsigned iter = 0;
+  while (changed && ++iter <= 8)
+    {
+      changed = false;
+      basic_block bb;
+      FOR_EACH_BB_FN (bb, fun)
+	{
+	  auto_vec<cp_lock_entry> cur;
+	  bool first_pred = true;
+	  edge e;
+	  edge_iterator ei;
+	  FOR_EACH_EDGE (e, ei, bb->preds)
+	    {
+	      if (e->src == ENTRY_BLOCK_PTR_FOR_FN (fun))
+		{
+		  if (first_pred)
+		    {
+		      cur.safe_splice (entry_state);
+		      first_pred = false;
+		    }
+		  else
+		    cp_intersect_states (&cur, entry_state);
+		  continue;
+		}
+	      if (!bb_visited[e->src->index])
+		continue;
+
+	      auto_vec<cp_lock_entry> pred_state;
+	      pred_state.safe_splice (bb_out[e->src->index]);
+
+	      /* Promote conditional lock on TRUE edge of 'if (lk.owns_lock())'
+		 or 'if (lk)'!  */
+	      gimple_stmt_iterator lgsi = gsi_last_nondebug_bb (e->src);
+	      if (!gsi_end_p (lgsi))
+		if (gcond *cond = dyn_cast<gcond *> (gsi_stmt (lgsi)))
+		  {
+		    tree lhs = gimple_cond_lhs (cond);
+		    tree rhs = gimple_cond_rhs (cond);
+		    tree_code code = gimple_cond_code (cond);
+		    if (tree *lkp = cond_lock_map.get (lhs))
+		      if (integer_zerop (rhs))
+			{
+			  bool true_means_owned
+			    = (code == NE_EXPR && (e->flags & EDGE_TRUE_VALUE))
+			      || (code == EQ_EXPR
+				  && (e->flags & EDGE_FALSE_VALUE));
+			  if (true_means_owned)
+			    for (unsigned k = 0; k < pred_state.length (); ++k)
+			      if (pred_state[k].lock_var == *lkp)
+				pred_state[k].conditional = false;
+			}
+		  }
+
+	      if (first_pred)
+		{
+		  cur.safe_splice (pred_state);
+		  first_pred = false;
+		}
+	      else
+		cp_intersect_states (&cur, pred_state);
+	    }
+
+	  if (!bb_visited[bb->index] || !cp_state_equal_p (bb_in[bb->index], cur))
+	    {
+	      bb_in[bb->index].truncate (0);
+	      bb_in[bb->index].safe_splice (cur);
+	      changed = true;
+	    }
+
+	  auto_vec<cp_lock_entry> out;
+	  out.safe_splice (bb_in[bb->index]);
+	  for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
+	       gsi_next (&gsi))
+	    cp_locking_step (gsi_stmt (gsi), &out, &cond_lock_map, fndecl,
+			     /*check_p=*/false, fn_is_lockless);
+
+	  if (!bb_visited[bb->index] || !cp_state_equal_p (bb_out[bb->index], out))
+	    {
+	      bb_out[bb->index].truncate (0);
+	      bb_out[bb->index].safe_splice (out);
+	      changed = true;
+	    }
+	  bb_visited[bb->index] = true;
+	}
+    }
+
+  /* Final diagnostic pass using converged bb_in states.  */
+  basic_block bb;
+  FOR_EACH_BB_FN (bb, fun)
+    {
+      auto_vec<cp_lock_entry> state;
+      state.safe_splice (bb_in[bb->index]);
+      for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
+	   gsi_next (&gsi))
+	cp_locking_step (gsi_stmt (gsi), &state, &cond_lock_map, fndecl,
+			 /*check_p=*/true, fn_is_lockless);
+    }
+
+  for (unsigned i = 0; i < n_bb; ++i)
+    {
+      bb_in[i].release ();
+      bb_out[i].release ();
+    }
+}
+
 namespace {
 
 const pass_data pass_data_concurrency_profile_gimple =
@@ -1509,6 +2862,7 @@ public:
   unsigned int execute (function *fun) final override
   {
     cp_check_function_sharing (fun);
+    cp_check_function_locking (fun);
     return 0;
   }
 };
