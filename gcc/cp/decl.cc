@@ -10086,6 +10086,10 @@ cp_finish_decl (tree decl, tree init, bool init_const_expr_p,
      separate work still deferred (profiles plan Phase 4's own
      remaining aggregate/constructor slice), not silently folded in
      here.  */
+  if (VAR_P (decl) && !processing_template_decl
+      && profiles_active_p ("std::concurrency"))
+    profiles_concurrency_note_var_decl (decl);
+
   if (VAR_P (decl) && !init && ip_scalar_or_scalar_array_p (type)
       && profiles_active_p ("std::init")
       && at_function_scope_p ()

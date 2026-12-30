@@ -6365,6 +6365,8 @@ c_parse_final_cleanups (void)
      comment (profiles.cc) for why a vague-linkage function specifically
      cannot be safely analyzed any earlier than this exact point.  */
   profiles_eager_check_drain_at_eof ();
+  if (profiles_active_p ("std::concurrency"))
+    profiles_concurrency_check_at_eof ();
 
   /* Emit hash-keyed COMDAT guard symbols for vague-linkage functions whose
      contracts require uniform semantics across translation units.  Run before

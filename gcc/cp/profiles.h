@@ -54,6 +54,9 @@ extern bool profiles_concurrency_param_attr_p (tree fndecl, unsigned pos,
 					       tree *args_out = NULL);
 extern bool profiles_concurrency_synchronized_p (tree type);
 extern bool profiles_concurrency_mutex_type_p (tree type);
+extern void profiles_concurrency_note_var_decl (tree decl);
+extern void profiles_concurrency_check_class (tree type);
+extern void profiles_concurrency_check_at_eof (void);
 
 /* Called by cp_parser_declaration in place of the bare "attribute
    ignored" warning empty-declarations previously got unconditionally.
