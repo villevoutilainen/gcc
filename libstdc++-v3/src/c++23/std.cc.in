@@ -3820,6 +3820,7 @@ export namespace std
   using std::escape_uninit;
   using std::no_dangling;
   using std::no_escape;
+  using std::now_exclusive;
   using std::now_init;
   using std::now_init_in_place;
   using std::now_uninit;
