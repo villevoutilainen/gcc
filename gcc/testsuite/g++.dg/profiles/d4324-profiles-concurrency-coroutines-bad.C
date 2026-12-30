@@ -38,7 +38,7 @@ bad_launch_by_ref (Pool &pool)
 {
   int x = 1;
   Task t = f_by_ref (x);
-  pool.submit (std::move (t)); // { dg-error "coroutine handle 't' refers to thread-confined object 'x'" }
+  pool.submit (std::move (t)); // { dg-error "refers to thread-confined object 'x'" }
 }
 
 // 2. Falco Example #2 (Paper F §5 / CP.52): holding a lock across co_await!

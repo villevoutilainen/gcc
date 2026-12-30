@@ -1061,9 +1061,9 @@ cp_check_lambda_crossing (tree closure_var, tree closure_type,
 
 static void
 cp_collect_coro_handle_borrows (tree task_var, gimple *point,
-				vec<tree> *borrows_out)
+				vec<tree> *borrows_out, int depth = 0)
 {
-  if (!task_var)
+  if (!task_var || depth > 6)
     return;
   basic_block bb;
   FOR_EACH_BB_FN (bb, cfun)
@@ -1073,12 +1073,29 @@ cp_collect_coro_handle_borrows (tree task_var, gimple *point,
 	gimple *s = gsi_stmt (gsi);
 	if (s == point)
 	  return;
+	if (is_gimple_assign (s) && gimple_assign_single_p (s)
+	    && cp_underlying_decl (gimple_assign_lhs (s)) == task_var)
+	  {
+	    tree src = cp_underlying_decl (gimple_assign_rhs1 (s));
+	    if (src && src != task_var)
+	      cp_collect_coro_handle_borrows (src, s, borrows_out, depth + 1);
+	    continue;
+	  }
 	gcall *call = dyn_cast<gcall *> (s);
 	if (!call || gimple_call_internal_p (call))
 	  continue;
 	tree fn = gimple_call_fndecl (call);
 	if (!fn)
 	  continue;
+	/* Copy/move ctor into task_var temporary: Task::Task(&D.1, &t).  */
+	if (DECL_CONSTRUCTOR_P (fn) && gimple_call_num_args (call) >= 2
+	    && cp_underlying_decl (gimple_call_arg (call, 0)) == task_var)
+	  {
+	    tree src = cp_underlying_decl (gimple_call_arg (call, 1));
+	    if (src && src != task_var)
+	      cp_collect_coro_handle_borrows (src, s, borrows_out, depth + 1);
+	    continue;
+	  }
 	tree lhs = gimple_call_lhs (call);
 	if (!lhs || cp_underlying_decl (lhs) != task_var)
 	  continue;
@@ -1506,8 +1523,20 @@ cp_check_function_sharing (function *fun)
 	  continue;
 
 	tree fn = gimple_call_fndecl (call);
-	if (!fn)
+	if (!fn || cp_is_coro_synthesized_call_p (fn))
 	  continue;
+	/* Skip GCC-synthesized coroutine ramp/destroy calls passing frame_ptr.  */
+	if (gimple_call_num_args (call) >= 1)
+	  {
+	    tree a0t = TREE_TYPE (gimple_call_arg (call, 0));
+	    if (POINTER_TYPE_P (a0t) && CLASS_TYPE_P (TREE_TYPE (a0t))
+		&& TYPE_NAME (TREE_TYPE (a0t))
+		&& DECL_NAME (TYPE_NAME (TREE_TYPE (a0t)))
+		&& strstr (IDENTIFIER_POINTER
+			     (DECL_NAME (TYPE_NAME (TREE_TYPE (a0t)))),
+			   ".Frame"))
+	      continue;
+	  }
 
 	/* 1. Syntactic bans: std::thread, detach(), std::async without policy,
 	      recursive_mutex.  */
