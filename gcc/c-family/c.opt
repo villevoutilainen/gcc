@@ -2192,6 +2192,10 @@ Wprofiles-concurrency
 C++ ObjC++ Var(warn_profiles_concurrency) Init(1) Warning
 Warn about std::concurrency profile violations, instead of a hard error, when the profile is active via -fprofiles-warning=std::concurrency.
 
+Wprofiles-sequential
+C++ ObjC++ Var(warn_profiles_sequential) Init(1) Warning
+Warn about std::sequential profile violations, instead of a hard error, when the profile is active via -fprofiles-warning=std::sequential.
+
 fcontract-checks-outlined
 C++ ObjC++ Var(flag_contract_checks_outlined) Init(0)
 -fcontract-checks-outlined	Build contract checks using outlined functions.

@@ -101,3 +101,10 @@ bad_volatile ()
   volatile int flag = 0;
   std::jthread t ([&flag] { int r = flag; (void) r; }); // { dg-error "'volatile' non-atomic object cannot cross" }
 }
+
+// 11. [[confined]] param passed to indirect callable (Paper E [profiles.conc.share] p5).
+void
+bad_confined_to_callable (int &x [[confined]], void (*cb) (int &))
+{
+  cb (x); // { dg-error "cannot be passed to an unannotated callable" }
+}

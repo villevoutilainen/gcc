@@ -1963,6 +1963,28 @@ merge_decl_arguments (tree newdecl, tree olddecl, bool new_defines_function,
 			  "function");
 	      inform (DECL_SOURCE_LOCATION (oldarg), "earlier declaration");
 	    }
+	  {
+	    static const char *const conc_p[]
+	      = { "confined", "cross_thread", "exclusive", "requires_lock" };
+	    for (const char *ca : conc_p)
+	      if (lookup_attribute (ca, DECL_ATTRIBUTES (newarg))
+		  && !lookup_attribute (ca, DECL_ATTRIBUTES (oldarg)))
+		{
+		  auto_diagnostic_group d;
+		  if (DECL_NAME (newarg))
+		    error_at (DECL_SOURCE_LOCATION (newarg),
+			      "%<[[%s]]%> attribute not specified for "
+			      "parameter %qD on the first declaration of its "
+			      "function", ca, newarg);
+		  else
+		    error_at (DECL_SOURCE_LOCATION (newarg),
+			      "%<[[%s]]%> attribute not specified for "
+			      "parameter on the first declaration of its "
+			      "function", ca);
+		  inform (DECL_SOURCE_LOCATION (oldarg),
+			  "earlier declaration");
+		}
+	  }
 	  if ((lookup_attribute ("owner", DECL_ATTRIBUTES (newarg))
 	       || lookup_attribute ("owning_ptr", DECL_ATTRIBUTES (newarg)))
 	      && !lookup_attribute ("owner", DECL_ATTRIBUTES (oldarg))
@@ -2860,6 +2882,22 @@ duplicate_decls (tree newdecl, tree olddecl, bool hiding, bool was_hidden)
 			    "but its first declaration was not", newdecl);
 		  inform (olddecl_loc, "previous declaration of %qD", olddecl);
 		}
+	      {
+		static const char *const conc_f[]
+		  = { "confined", "acquires", "try_acquires", "requires_lock",
+		      "lockless", "lock_free" };
+		for (const char *ca : conc_f)
+		  if (profiles_concurrency_fn_attr (newdecl, ca)
+		      && !profiles_concurrency_fn_attr (olddecl, ca))
+		    {
+		      auto_diagnostic_group d;
+		      error_at (newdecl_loc,
+				"function %qD declared %<[[%s]]%> but its "
+				"first declaration was not", newdecl, ca);
+		      inform (olddecl_loc, "previous declaration of %qD",
+			      olddecl);
+		    }
+	      }
 	      if ((lookup_attribute ("owner", DECL_ATTRIBUTES (newdecl))
 		   || lookup_attribute ("owning_ptr",
 					DECL_ATTRIBUTES (newdecl)))
@@ -10087,7 +10125,8 @@ cp_finish_decl (tree decl, tree init, bool init_const_expr_p,
      remaining aggregate/constructor slice), not silently folded in
      here.  */
   if (VAR_P (decl) && !processing_template_decl
-      && profiles_active_p ("std::concurrency"))
+      && (profiles_active_p ("std::concurrency")
+	  || profiles_active_p ("std::sequential")))
     profiles_concurrency_note_var_decl (decl);
 
   if (VAR_P (decl) && !init && ip_scalar_or_scalar_array_p (type)

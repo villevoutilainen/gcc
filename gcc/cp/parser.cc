@@ -34115,16 +34115,19 @@ cp_parser_profiles_attribute_args (cp_parser *parser, tree attribute,
       return;
     }
 
-  /* Optional profile argument list, e.g. std::concurrency(locking: dynamic).  */
+  /* Optional profile argument list, e.g. std::concurrency(locking: dynamic)
+     or std::concurrency(threads: none).  */
   tree profile_arg = NULL_TREE;
   if (!is_suppress && cp_lexer_next_token_is (parser->lexer, CPP_OPEN_PAREN))
     {
       matching_parens arg_parens;
       arg_parens.consume_open (parser);
       cp_token *k = cp_lexer_peek_token (parser->lexer);
-      if (k->type != CPP_NAME || !id_equal (k->u.value, "locking"))
+      if (k->type != CPP_NAME
+	  || (!id_equal (k->u.value, "locking")
+	      && !id_equal (k->u.value, "threads")))
 	{
-	  error_at (k->location, "expected %<locking%>");
+	  error_at (k->location, "expected %<locking%> or %<threads%>");
 	  cp_parser_skip_to_closing_parenthesis (parser, /*recovering=*/true,
 						 /*or_comma=*/false,
 						 /*consume_paren=*/true);
@@ -34134,6 +34137,7 @@ cp_parser_profiles_attribute_args (cp_parser *parser, tree attribute,
 	  TREE_VALUE (attribute) = error_mark_node;
 	  return;
 	}
+      tree arg_key = k->u.value;
       cp_lexer_consume_token (parser->lexer);
       if (!cp_parser_require (parser, CPP_COLON, RT_COLON))
 	{
@@ -34149,7 +34153,7 @@ cp_parser_profiles_attribute_args (cp_parser *parser, tree attribute,
       cp_token *v = cp_lexer_peek_token (parser->lexer);
       if (v->type != CPP_NAME)
 	{
-	  error_at (v->location, "expected locking discipline name");
+	  error_at (v->location, "expected profile argument value");
 	  cp_parser_skip_to_closing_parenthesis (parser, /*recovering=*/true,
 						 /*or_comma=*/false,
 						 /*consume_paren=*/true);
@@ -34159,7 +34163,7 @@ cp_parser_profiles_attribute_args (cp_parser *parser, tree attribute,
 	  TREE_VALUE (attribute) = error_mark_node;
 	  return;
 	}
-      profile_arg = v->u.value;
+      profile_arg = build_tree_list (arg_key, v->u.value);
       cp_lexer_consume_token (parser->lexer);
       if (!arg_parens.require_close (parser))
 	{

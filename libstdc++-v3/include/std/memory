@@ -240,6 +240,7 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
 
   /// Concurrency profile [specialized.now]: assert that no other thread
   /// accesses __x from here to the end of the enclosing scope.
+#define __cpp_lib_now_exclusive 202612L
   template<typename _Tp>
     [[__gnu__::__always_inline__]]
     constexpr _Tp&

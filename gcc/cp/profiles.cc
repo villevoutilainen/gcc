@@ -70,6 +70,7 @@ static constexpr profiles_registry_entry profiles_registry[] =
   { "std::init", 1u << 0, OPT_Wprofiles_init },
   { "std::invalidation", 1u << 1, OPT_Wprofiles_invalidation },
   { "std::concurrency", 1u << 2, OPT_Wprofiles_concurrency },
+  { "std::sequential", 1u << 3, OPT_Wprofiles_sequential },
 };
 
 static unsigned
@@ -124,33 +125,49 @@ profiles_get_locking_discipline (void)
   return profiles_locking_disc;
 }
 
-static void
-profiles_apply_locking_discipline (tree disc_id, const char *pname,
-				   location_t loc)
+/* Process optional (locking: D) or (threads: none) argument on std::concurrency.
+   Returns true if (threads: none) converted enforcement to std::sequential.  */
+
+static bool
+profiles_apply_concurrency_arg (tree arg_pair, const char *pname,
+				location_t loc)
 {
-  if (!disc_id)
-    return;
+  if (!arg_pair)
+    return false;
   if (strcmp (pname, "std::concurrency") != 0)
     {
-      error_at (loc, "profile %qs does not accept a %<locking%> argument",
-		pname);
-      return;
+      error_at (loc, "profile %qs does not accept arguments", pname);
+      return false;
     }
-  const char *d = IDENTIFIER_POINTER (disc_id);
-  if (strcmp (d, "hierarchy") == 0)
+  const char *key = IDENTIFIER_POINTER (TREE_PURPOSE (arg_pair));
+  const char *val = IDENTIFIER_POINTER (TREE_VALUE (arg_pair));
+  if (strcmp (key, "threads") == 0)
+    {
+      if (strcmp (val, "none") == 0)
+	{
+	  profiles_enforced_mask |= profiles_lookup ("std::sequential");
+	  return true;
+	}
+      error_at (loc, "unknown %<threads%> value %qs for %<std::concurrency%> "
+		"(expected %<none%>)", val);
+      return true;
+    }
+  if (strcmp (val, "hierarchy") == 0)
     profiles_locking_disc = PLD_HIERARCHY;
-  else if (strcmp (d, "single") == 0)
+  else if (strcmp (val, "single") == 0)
     profiles_locking_disc = PLD_SINGLE;
-  else if (strcmp (d, "one_at_a_time") == 0)
+  else if (strcmp (val, "one_at_a_time") == 0)
     profiles_locking_disc = PLD_ONE_AT_A_TIME;
-  else if (strcmp (d, "partitioned") == 0)
+  else if (strcmp (val, "partitioned") == 0)
     profiles_locking_disc = PLD_PARTITIONED;
-  else if (strcmp (d, "dynamic") == 0)
+  else if (strcmp (val, "dynamic") == 0)
     profiles_locking_disc = PLD_DYNAMIC;
-  else if (strcmp (d, "none") == 0)
+  else if (strcmp (val, "none") == 0)
     profiles_locking_disc = PLD_NONE;
   else
-    error_at (loc, "unknown locking discipline %qs for %<std::concurrency%>", d);
+    error_at (loc, "unknown locking discipline %qs for %<std::concurrency%>",
+	      val);
+  return false;
 }
 
 tree
@@ -263,8 +280,9 @@ profiles_handle_module_decl_attrs (tree attrs, location_t loc)
 	      error_at (loc, "unknown profile %qs", pname);
 	      continue;
 	    }
-	  profiles_apply_locking_discipline (TREE_CHAIN (arg_list), pname, loc);
-	  profiles_enforced_mask |= bit;
+	  if (!profiles_apply_concurrency_arg (TREE_CHAIN (arg_list), pname,
+					       loc))
+	    profiles_enforced_mask |= bit;
 	}
       else if (is_attribute_p ("require", name))
 	error_at (loc, "%<profiles::require%> may only appear on a module "
@@ -342,8 +360,8 @@ profiles_handle_enforce_attribute (tree attr, location_t loc)
       error_at (loc, "unknown profile %qs", name);
       return;
     }
-  profiles_apply_locking_discipline (TREE_CHAIN (arg_list), name, loc);
-  profiles_enforced_mask |= bit;
+  if (!profiles_apply_concurrency_arg (TREE_CHAIN (arg_list), name, loc))
+    profiles_enforced_mask |= bit;
 }
 
 /* True if the named profile is enforced for this translation unit.
@@ -852,7 +870,8 @@ profiles_eager_check_function (tree fndecl)
      active.  */
   if (!profiles_active_p ("std::init")
       && !profiles_active_p ("std::invalidation")
-      && !profiles_active_p ("std::concurrency"))
+      && !profiles_active_p ("std::concurrency")
+      && !profiles_active_p ("std::sequential"))
     return;
 
   vec_safe_push (profiles_eager_check_pending, fndecl);
@@ -929,6 +948,10 @@ profiles_eager_check_function_1 (tree fndecl, bool is_eof_drain)
   if (profiles_active_p ("std::concurrency")
       && !profiles_header_exempt_p (DECL_SOURCE_LOCATION (fndecl),
 				     "std::concurrency"))
+    exempt_from_every_active_profile = false;
+  if (profiles_active_p ("std::sequential")
+      && !profiles_header_exempt_p (DECL_SOURCE_LOCATION (fndecl),
+				     "std::sequential"))
     exempt_from_every_active_profile = false;
   if (exempt_from_every_active_profile)
     return;

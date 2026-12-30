@@ -122,3 +122,12 @@ bad_lockless () [[lockless]]
 {
   std::scoped_lock lk{g_m}; // { dg-error "cannot acquire a lock" }
 }
+
+// 11. CV predicate reading variable guarded by a DIFFERENT mutex (Paper E [profiles.conc.lock] p6).
+bool g_other_ready [[guarded_by(g_m2)]] = false;
+void
+bad_cv_wrong_mutex_pred ()
+{
+  std::unique_lock lk{g_m1};
+  g_cv.wait (lk, [] { return g_other_ready; }); // { dg-error "accessing guarded object 'g_other_ready' without holding 'g_m2'" }
+}

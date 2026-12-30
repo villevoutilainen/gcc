@@ -450,11 +450,30 @@ profiles_concurrency_note_var_decl (tree decl)
   if (!decl || !VAR_P (decl) || DECL_ARTIFICIAL (decl))
     return;
   location_t loc = DECL_SOURCE_LOCATION (decl);
+  tree type = strip_array_types (TREE_TYPE (decl));
+
+  /* Paper A (std::sequential / std::concurrency(threads: none)): ban thread
+     and jthread variables, with no static-storage or locking restrictions.  */
+  if (profiles_active_p ("std::sequential")
+      && !profiles_diagnostic_exempt_p (loc, current_function_decl,
+					"std::sequential")
+      && !profiles_diagnostic_exempt_p (loc, current_function_decl,
+					"std::concurrency"))
+    {
+      if (cp_type_is_std_class_p (type, "thread")
+	  || cp_type_is_std_class_p (type, "jthread"))
+	profiles_diagnostic_at (loc, "std::sequential",
+				"%qT is not permitted under the "
+				"%<std::sequential%> profile (no threads may "
+				"be created)", type);
+    }
+
+  if (!profiles_active_p ("std::concurrency"))
+    return;
   if (profiles_diagnostic_exempt_p (loc, current_function_decl,
 				    "std::concurrency"))
     return;
 
-  tree type = strip_array_types (TREE_TYPE (decl));
   if (cp_type_is_std_class_p (type, "thread"))
     {
       profiles_diagnostic_at (loc, "std::concurrency",
@@ -736,7 +755,7 @@ cp_is_std_execution_policy_p (tree type)
 {
   if (!type)
     return false;
-  if (TYPE_REF_P (type))
+  if (TYPE_REF_P (type) || POINTER_TYPE_P (type))
     type = TREE_TYPE (type);
   type = TYPE_MAIN_VARIANT (type);
   if (!CLASS_TYPE_P (type))
@@ -745,7 +764,11 @@ cp_is_std_execution_policy_p (tree type)
   if (!tdecl || !DECL_NAME (tdecl))
     return false;
   const char *n = IDENTIFIER_POINTER (DECL_NAME (tdecl));
-  return strstr (n, "execution_policy") != NULL;
+  return strcmp (n, "sequenced_policy") == 0
+	 || strcmp (n, "parallel_policy") == 0
+	 || strcmp (n, "parallel_unsequenced_policy") == 0
+	 || strcmp (n, "unsequenced_policy") == 0
+	 || strstr (n, "execution_policy") != NULL;
 }
 
 static bool
@@ -1525,7 +1548,49 @@ cp_check_function_sharing (function *fun)
 	  continue;
 
 	tree fn = gimple_call_fndecl (call);
-	if (!fn || cp_is_coro_synthesized_call_p (fn))
+	/* [profiles.conc.share] p5: a [[confined]] parameter shall not be
+	   passed to an indirect callable (not declared [[confined]] for it).  */
+	if (!fn
+	    || (DECL_IOBJ_MEMBER_FUNCTION_P (fn)
+		&& (cp_type_is_std_class_p (DECL_CONTEXT (fn), "function")
+		    || cp_type_is_std_class_p (DECL_CONTEXT (fn),
+					       "move_only_function")
+		    || cp_type_is_std_class_p (DECL_CONTEXT (fn),
+					       "copyable_function"))
+		&& DECL_NAME (fn)
+		&& strcmp (IDENTIFIER_POINTER (DECL_NAME (fn)), "operator()")
+		   == 0))
+	  {
+	    unsigned start = fn ? 1 : 0;
+	    for (unsigned i = start; i < gimple_call_num_args (call); ++i)
+	      {
+		tree d = cp_underlying_decl (gimple_call_arg (call, i));
+		if (!d || TREE_CODE (d) != PARM_DECL)
+		  continue;
+		unsigned pos = 1;
+		for (tree p = DECL_ARGUMENTS (fun->decl); p; p = DECL_CHAIN (p))
+		  {
+		    if (DECL_ARTIFICIAL (p) && DECL_NAME (p) == this_identifier)
+		      continue;
+		    if (p == d)
+		      {
+			if (profiles_concurrency_param_attr_p (fun->decl, pos,
+							       "confined"))
+			  profiles_diagnostic_at (loc, "std::concurrency",
+						  "%<[[confined]]%> parameter "
+						  "%qD cannot be passed to an "
+						  "unannotated callable under "
+						  "the %<std::concurrency%> "
+						  "profile", d);
+			break;
+		      }
+		    ++pos;
+		  }
+	      }
+	    if (!fn)
+	      continue;
+	  }
+	if (cp_is_coro_synthesized_call_p (fn))
 	  continue;
 	/* Skip GCC-synthesized coroutine ramp/destroy calls passing frame_ptr.  */
 	if (gimple_call_num_args (call) >= 1)
@@ -3017,7 +3082,8 @@ cp_intersect_states (vec<cp_lock_entry> *dst, const vec<cp_lock_entry> &src)
     }
 }
 
-static hash_set<tree> *cp_cv_pred_lambdas;
+static hash_map<tree, cp_guard_key> *cp_cv_pred_guard_map;
+static hash_map<tree, cp_guard_key> *cp_ast_lock_guards;
 
 void
 profiles_concurrency_note_call (tree call)
@@ -3025,9 +3091,41 @@ profiles_concurrency_note_call (tree call)
   if (!call || TREE_CODE (call) != CALL_EXPR)
     return;
   tree fn = get_callee_fndecl (call);
-  if (!fn || !DECL_IOBJ_MEMBER_FUNCTION_P (fn) || !DECL_NAME (fn))
+  if (!fn || !DECL_IOBJ_MEMBER_FUNCTION_P (fn))
     return;
   tree ctx = DECL_CONTEXT (fn);
+
+  /* Record unique_lock / shared_lock ctor -> mutex mapping at AST time so
+     condition_variable::wait(lk, pred) can seed the predicate lambda with
+     ONLY lk's exact mutex (Paper E [profiles.conc.lock] p6).  */
+  if (DECL_CONSTRUCTOR_P (fn) && cp_type_lock_object_p (ctx)
+      && call_expr_nargs (call) >= 2)
+    {
+      tree a0 = CALL_EXPR_ARG (call, 0);
+      STRIP_NOPS (a0);
+      if (TREE_CODE (a0) == ADDR_EXPR)
+	a0 = TREE_OPERAND (a0, 0);
+      tree a1 = CALL_EXPR_ARG (call, 1);
+      STRIP_NOPS (a1);
+      if (TREE_CODE (a1) == ADDR_EXPR)
+	a1 = TREE_OPERAND (a1, 0);
+      cp_guard_key gk = { NULL_TREE, NULL_TREE, false };
+      if (TREE_CODE (a1) == COMPONENT_REF
+	  && TREE_CODE (TREE_OPERAND (a1, 1)) == FIELD_DECL)
+	gk.decl = TREE_OPERAND (a1, 1);
+      else if (VAR_P (a1) || TREE_CODE (a1) == PARM_DECL)
+	gk.decl = a1;
+      if (VAR_P (a0) && gk.decl)
+	{
+	  if (!cp_ast_lock_guards)
+	    cp_ast_lock_guards = new hash_map<tree, cp_guard_key>;
+	  cp_ast_lock_guards->put (a0, gk);
+	}
+      return;
+    }
+
+  if (!DECL_NAME (fn))
+    return;
   if (!cp_type_is_std_class_p (ctx, "condition_variable")
       && !cp_type_is_std_class_p (ctx, "condition_variable_any"))
     return;
@@ -3038,6 +3136,10 @@ profiles_concurrency_note_call (tree call)
   int nargs = call_expr_nargs (call);
   if (nargs < 3)
     return;
+  tree lk_arg = CALL_EXPR_ARG (call, 1);
+  STRIP_NOPS (lk_arg);
+  if (TREE_CODE (lk_arg) == ADDR_EXPR)
+    lk_arg = TREE_OPERAND (lk_arg, 0);
   tree pred = CALL_EXPR_ARG (call, nargs - 1);
   tree pt = TREE_TYPE (pred);
   if (TYPE_REF_P (pt) || POINTER_TYPE_P (pt))
@@ -3045,29 +3147,35 @@ profiles_concurrency_note_call (tree call)
   pt = TYPE_MAIN_VARIANT (pt);
   if (CLASS_TYPE_P (pt) && LAMBDA_TYPE_P (pt))
     if (tree op = lambda_function (pt))
-      {
-	if (!cp_cv_pred_lambdas)
-	  cp_cv_pred_lambdas = new hash_set<tree>;
-	cp_cv_pred_lambdas->add (op);
-      }
+      if (cp_ast_lock_guards)
+	if (cp_guard_key *gk = cp_ast_lock_guards->get (lk_arg))
+	  {
+	    if (!cp_cv_pred_guard_map)
+	      cp_cv_pred_guard_map = new hash_map<tree, cp_guard_key>;
+	    cp_cv_pred_guard_map->put (op, *gk);
+	  }
 }
 
 static void
 cp_check_function_locking (function *fun)
 {
   tree fndecl = fun->decl;
-  /* Condition-variable wait predicate lambdas execute while the caller's
-     condition_variable mutex is held (Paper C §3.5).  */
-  if (cp_cv_pred_lambdas && cp_cv_pred_lambdas->contains (fndecl))
-    return;
   bool fn_is_lock_free
     = profiles_concurrency_fn_attr (fndecl, "lock_free") != NULL_TREE;
   bool fn_is_lockless
     = fn_is_lock_free
       || profiles_concurrency_fn_attr (fndecl, "lockless") != NULL_TREE;
 
-  /* Build entry state from [[requires_lock(...)]] on fndecl and params.  */
+  /* Build entry state from [[requires_lock(...)]] on fndecl and params, plus
+     the mutex owned by lk if this is a condition_variable::wait predicate
+     lambda (Paper E [profiles.conc.lock] p6).  */
   auto_vec<cp_lock_entry> entry_state;
+  if (cp_cv_pred_guard_map)
+    if (cp_guard_key *cv_gk = cp_cv_pred_guard_map->get (fndecl))
+      {
+	cp_lock_entry le = { NULL_TREE, *cv_gk, CGM_UNIQUE, false };
+	entry_state.safe_push (le);
+      }
   if (tree rl = profiles_concurrency_fn_attr (fndecl, "requires_lock"))
     {
       tree cls = DECL_CLASS_SCOPE_P (fndecl) ? DECL_CONTEXT (fndecl) : NULL_TREE;
@@ -3437,6 +3545,119 @@ cp_check_function_hazard_pointers (function *fun)
       }
 }
 
+/* Paper A (std::sequential / std::concurrency(threads: none)): every thread
+   boundary is ill-formed — std::thread, std::jthread, std::async (even
+   deferred), parallel execution-policy algorithms, [[cross_thread]] calls,
+   and external unannotated calls with non-const ptr/ref/callable args unless
+   [[confined]].  Ordinary mutable statics, mutexes, atomics, and sequential
+   algorithms are accepted with zero annotations.  */
+
+static void
+cp_check_function_sequential (function *fun)
+{
+  basic_block bb;
+  FOR_EACH_BB_FN (bb, fun)
+    for (gimple_stmt_iterator gsi = gsi_start_bb (bb); !gsi_end_p (gsi);
+	 gsi_next (&gsi))
+      {
+	gimple *stmt = gsi_stmt (gsi);
+	if (gimple_clobber_p (stmt))
+	  continue;
+	gcall *call = dyn_cast<gcall *> (stmt);
+	if (!call || gimple_call_internal_p (call))
+	  continue;
+	location_t loc = gimple_location (stmt);
+	if (profiles_diagnostic_exempt_p (loc, fun->decl, "std::sequential")
+	    || profiles_diagnostic_exempt_p (loc, fun->decl,
+					     "std::concurrency"))
+	  continue;
+
+	tree fn = gimple_call_fndecl (call);
+	if (!fn || cp_is_coro_synthesized_call_p (fn))
+	  continue;
+
+	/* Standard spawn points: thread, jthread, async (even deferred),
+	   execution-policy algorithms, std::execution::schedule.  */
+	if (DECL_CONSTRUCTOR_P (fn)
+	    && (cp_type_is_std_class_p (DECL_CONTEXT (fn), "thread")
+		|| cp_type_is_std_class_p (DECL_CONTEXT (fn), "jthread")))
+	  {
+	    profiles_diagnostic_at (loc, "std::sequential",
+				    "creating %qT is not permitted under the "
+				    "%<std::sequential%> profile",
+				    DECL_CONTEXT (fn));
+	    continue;
+	  }
+	if (cp_decl_is_std_named_p (fn, "async"))
+	  {
+	    profiles_diagnostic_at (loc, "std::sequential",
+				    "calling %<std::async%> is not permitted "
+				    "under the %<std::sequential%> profile");
+	    continue;
+	  }
+	if (cp_in_std_namespace_p (fn) && gimple_call_num_args (call) >= 1
+	    && cp_is_std_execution_policy_p (TREE_TYPE (gimple_call_arg (call,
+									 0))))
+	  {
+	    profiles_diagnostic_at (loc, "std::sequential",
+				    "calling parallel algorithm %qD is not "
+				    "permitted under the %<std::sequential%> "
+				    "profile", fn);
+	    continue;
+	  }
+
+	/* Calls through [[cross_thread]] or external unannotated boundaries
+	   (Paper A §2-§3).  */
+	bool is_member = DECL_IOBJ_MEMBER_FUNCTION_P (fn);
+	bool outside = cp_callee_outside_dominion_p (fn);
+	tree arg_type = TYPE_ARG_TYPES (TREE_TYPE (fn));
+	if (is_member && arg_type)
+	  arg_type = TREE_CHAIN (arg_type);
+	unsigned first = is_member ? 1 : 0;
+	for (unsigned i = first; i < gimple_call_num_args (call); ++i,
+	     arg_type = arg_type ? TREE_CHAIN (arg_type) : NULL_TREE)
+	  {
+	    unsigned pos = is_member ? i : (i + 1);
+	    tree ptype = (arg_type && TREE_VALUE (arg_type) != void_type_node)
+			 ? TREE_VALUE (arg_type) : NULL_TREE;
+	    if (profiles_concurrency_param_attr_p (fn, pos, "cross_thread"))
+	      {
+		profiles_diagnostic_at (loc, "std::sequential",
+					"calling %qD through a "
+					"%<[[cross_thread]]%> parameter is not "
+					"permitted under the "
+					"%<std::sequential%> profile", fn);
+		break;
+	      }
+	    if (outside && ptype
+		&& !profiles_concurrency_param_attr_p (fn, pos, "confined"))
+	      {
+		bool ptr_ref = POINTER_TYPE_P (ptype) || TYPE_REF_P (ptype);
+		bool non_const_pr = ptr_ref
+				    && !CP_TYPE_CONST_P (TREE_TYPE (ptype));
+		tree bt = ptr_ref ? TREE_TYPE (ptype) : ptype;
+		bool callable
+		  = CLASS_TYPE_P (TYPE_MAIN_VARIANT (bt))
+		    && (LAMBDA_TYPE_P (TYPE_MAIN_VARIANT (bt))
+			|| cp_type_is_std_class_p (bt, "function")
+			|| cp_type_is_std_class_p (bt, "move_only_function"));
+		if (non_const_pr || callable)
+		  {
+		    profiles_diagnostic_at (loc, "std::sequential",
+					    "calling unannotated external "
+					    "function %qD with non-const "
+					    "pointer/reference or callable "
+					    "argument is not permitted under "
+					    "the %<std::sequential%> profile "
+					    "(mark parameter %<[[confined]]%>)",
+					    fn);
+		    break;
+		  }
+	      }
+	  }
+      }
+}
+
 namespace {
 
 const pass_data pass_data_concurrency_profile_gimple =
@@ -3461,17 +3682,31 @@ public:
 
   bool gate (function *fun) final override
   {
-    return profiles_active_p ("std::concurrency")
-	   && fun && fun->decl
-	   && !profiles_header_exempt_p (DECL_SOURCE_LOCATION (fun->decl),
-					 "std::concurrency");
+    if (!fun || !fun->decl)
+      return false;
+    location_t loc = DECL_SOURCE_LOCATION (fun->decl);
+    if (profiles_active_p ("std::concurrency")
+	&& !profiles_header_exempt_p (loc, "std::concurrency"))
+      return true;
+    if (profiles_active_p ("std::sequential")
+	&& !profiles_header_exempt_p (loc, "std::sequential"))
+      return true;
+    return false;
   }
 
   unsigned int execute (function *fun) final override
   {
-    cp_check_function_sharing (fun);
-    cp_check_function_locking (fun);
-    cp_check_function_hazard_pointers (fun);
+    location_t loc = DECL_SOURCE_LOCATION (fun->decl);
+    if (profiles_active_p ("std::sequential")
+	&& !profiles_header_exempt_p (loc, "std::sequential"))
+      cp_check_function_sequential (fun);
+    if (profiles_active_p ("std::concurrency")
+	&& !profiles_header_exempt_p (loc, "std::concurrency"))
+      {
+	cp_check_function_sharing (fun);
+	cp_check_function_locking (fun);
+	cp_check_function_hazard_pointers (fun);
+      }
     return 0;
   }
 };
